@@ -497,7 +497,26 @@ export class Viewer {
       if (lbl) lbl.element.style.visibility = on && L.labels ? '' : 'hidden';
       const dg = this.world.doors.get(b.id);
       if (dg) dg.userData.layerOff = !on || !L.apis;
+      // x-ray sublabels: classes / functions / blueprints
+      if (lbl) {
+        let xray = lbl.element.querySelector('.xray') as HTMLElement | null;
+        if (!xray) {
+          xray = document.createElement('span');
+          xray.className = 'sub xray';
+          lbl.element.appendChild(xray);
+        }
+        const parts: string[] = [];
+        if (L.classes && b.summary.classes) {
+          const rooms = b.floors.flatMap((f) => f.rooms).sort((a, c) => c.machines.length - a.machines.length).slice(0, 3).map((r) => r.name);
+          parts.push(`🧱 ${b.summary.classes} rooms${rooms.length ? ' · ' + rooms.join(', ') : ''}`);
+        }
+        if (L.functions && b.summary.functions) parts.push(`⚙ ${b.summary.functions} machines`);
+        if (L.docs && b.blueprints.length) parts.push(`📐 ${b.blueprints.length} blueprint${b.blueprints.length === 1 ? '' : 's'}`);
+        xray.textContent = parts.join(' · ');
+        xray.style.display = parts.length ? '' : 'none';
+      }
     }
+    if (this.interior) this.applyInteriorLayers();
     for (const r of store.world.roads) {
       const from = store.building(r.from)!;
       const to = store.building(r.to)!;
@@ -511,6 +530,25 @@ export class Viewer {
     for (const d of store.world.districts) {
       const lbl = this.world.labels.get(d.id);
       if (lbl) lbl.element.style.visibility = L.labels ? '' : 'hidden';
+    }
+  }
+  /** Inside a building: classes / functions layers toggle rooms and machines. */
+  private applyInteriorLayers() {
+    if (!this.interior) return;
+    const L = store.layers;
+    // when the layer is explicitly off hide the objects; default (both false) inside a building still shows everything
+    const hideRooms = !L.classes && L.functions === false && store.layersTouched;
+    const hideMachines = !L.functions && store.layersTouched;
+    for (const [id, o] of this.interior.items) {
+      const kind = (o.userData.pick as Pickable | undefined)?.kind;
+      if (kind === 'room') o.visible = !hideRooms;
+      if (kind === 'machine') o.visible = !hideMachines;
+      void id;
+    }
+    for (const l of this.interior.labels) {
+      const pick = l.element.dataset.pick ? JSON.parse(l.element.dataset.pick) : undefined;
+      if (pick?.kind === 'room') l.element.style.visibility = hideRooms ? 'hidden' : '';
+      if (pick?.kind === 'machine') l.element.style.visibility = hideMachines ? 'hidden' : '';
     }
   }
   /** Re-apply the current highlight (selection or override). */

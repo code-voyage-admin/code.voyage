@@ -1,0 +1,44 @@
+# B01 — Find Owner  ⭐  (REST read + DB read)
+#
+# Business question: a user views one Owner's details.
+#
+#   Browser (owner-form.controller.js: GET api/customer/owners/{id})
+#     ↓
+#   API Gateway   route id=customers-service  Path=/api/customer/**  StripPrefix=2  → lb://customers-service
+#     ↓
+#   Customers Service   GET /owners/{ownerId}
+#     ↓
+#   OwnerResource.findOwner()
+#     ↓
+#   OwnerRepository.findById()        (Spring Data JPA)
+#     ↓
+#   Customers DB  · owners            (READ)
+#
+# Tests: HTTP entry point · Gateway → service hop · locate controller · follow to repository · recognise DB read.
+id: B01
+name: Find Owner
+difficulty: 1
+question: A user views one Owner's details.
+entry:
+  building: api-gateway
+  method: GET
+  path: /api/customer/owners/{ownerId}
+  # optional: where the browser calls it from (evidence only, not scored as a node)
+  browser: spring-petclinic-api-gateway/src/main/resources/static/scripts/owner-form/owner-form.controller.js
+expected:
+  nodes:
+    - { id: gateway,   building: api-gateway }
+    - { id: customers, building: customers-service }
+    - { id: resource,  building: customers-service, function: OwnerResource.findOwner }
+    - { id: repo,      building: customers-service, function: OwnerRepository.findById }
+    - { id: db,        building: customers-service-db, table: owners }
+  edges:
+    - { from: gateway,   to: customers, transport: REST }
+    - { from: resource,  to: repo,      transport: INTERNAL }
+    - { from: repo,      to: db,        transport: DB, op: read }
+  transports: [REST, INTERNAL, DB]
+# Things that must NOT appear in this voyage (false connections).
+forbidden:
+  functions: [OwnerResource.createOwner, OwnerResource.updateOwner, OwnerResource.findAll, PetResource.*, Owner.*, Pet.*]
+  buildings: [visits-service, vets-service, genai-service, config-server, discovery-server]
+  writes: true # a read voyage must not report DB writes

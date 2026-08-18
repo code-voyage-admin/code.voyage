@@ -87,6 +87,7 @@ packages/engine   @code-voyage/engine  — analyzers, knowledge graph, world map
 packages/viewer   @code-voyage/viewer  — Vite + Three.js world (World Map / Explore), navigator, travel guide, search
 examples/nebula-books                — synthetic multi-language sample (TS/Go/Python) used by the regression tests
 examples/spring-petclinic-microservices — reference sample: Spring PetClinic Microservices (cloned, git-ignored)
+benchmarks/                          — Code.Voyage Benchmark suites (ground truth + scorer); first suite: PetClinic (B01–B03)
 docs/WORLD_GRAMMAR.md                — the Software-to-World mapping rules
 ```
 
@@ -96,9 +97,14 @@ docs/WORLD_GRAMMAR.md                — the Software-to-World mapping rules
 voyage analyze <repo> [-o <dir>] [--ai] [--name <name>]   analyze → graph.json + world.json + text summary
 voyage serve [repo] [--port 4173] [--ai] [--open]         local server + viewer (analyze the repo if given)
 voyage summary <repo>                                    text summary only (districts, buildings, routes)
+voyage bench <suite-dir> [--case B01] [--json] [-v]      score detected voyages against a ground-truth suite
 ```
 
-`pnpm test` runs 81 regression checks (structure, routes, storage, blueprints, voyages) against Nebula Books, plus Java/Spring checks when the PetClinic sample is cloned.
+`pnpm test` runs the **Code.Voyage Benchmark** (`benchmarks/petclinic`: hand-written ground-truth voyages B01 Find Owner · B02 Add Visit · B03 Full Page Aggregate, scored on node/route recall, false routes and evidence coverage — `voyage bench <suite>`; currently 100%) after 81 regression checks (structure, routes, storage, blueprints, voyages) against Nebula Books, plus Java/Spring checks when the PetClinic sample is cloned.
+
+`pnpm bench` runs the **Code.Voyage Benchmark — PetClinic** (`benchmarks/petclinic`): world checks + three Voyages
+(B01 Find Owner ⭐, B02 Add Visit ⭐⭐, B03 Full Page Aggregate ⭐⭐⭐) scored for node recall, route precision/recall,
+false edges and evidence coverage — see [benchmarks/README.md](benchmarks/README.md).
 
 ## `voyage.yml` (optional, at the repo root; `codecraft.yml` is still accepted)
 

@@ -6,12 +6,13 @@ import { discoverServices, techFromImage, type InfraCandidate } from './discover
 import { loadConfig, globToRegex, type VoyageConfig } from './config.js';
 import { analyzeTsFile, type TsFileFacts } from './ts-analyzer.js';
 import { analyzeGenericFile, langOfExt } from './generic-analyzer.js';
-import type { FileFacts } from './facts.js';
+import type { ClassFact, FileFacts } from './facts.js';
 import { parseOpenApi, parseSqlSchema, parsePrismaSchema, parseEnvFile, parseConfigObject, type TableDef, type ConfigEntry } from './spec-parsers.js';
 import { classifyDocType, classifyDomain, classifyServiceKind } from './classify.js';
 import type { AnalysisContext, ServiceCtx, InfraCtx } from './context.js';
 import { resolveConnections } from './connections.js';
 import { refineWithAI } from './ai.js';
+import { parseGatewayRoutes, gatewayPathFor } from './spring-gateway.js';
 
 export interface AnalyzeOptions {
   name?: string;
@@ -136,8 +137,13 @@ export async function analyzeRepository(root: string, opts: AnalyzeOptions = {})
         // link door to its handler machine when known
         if (ep.handler) {
           const fnName = ep.handler.split('.').pop()!;
-          const ids = sctx.functionIds.get(fnName);
-          if (ids?.length === 1) epNode.meta.handlerId = ids[0];
+          const ids = sctx.functionIds.get(fnName) ?? [];
+          if (ids.length === 1) epNode.meta.handlerId = ids[0];
+          else if (ids.length > 1) {
+            // overloads / same name in several classes: the one declared in this file right after the annotation
+            const cands = ids.map((id) => g.getNode(id)!).filter((n) => n.source?.file === ff.file && (n.meta.qualified === ep.handler || !ep.handler!.includes('.')) && (n.source?.line ?? 0) >= ep.line).sort((a, b) => (a.source!.line ?? 0) - (b.source!.line ?? 0));
+            if (cands.length) epNode.meta.handlerId = cands[0].id;
+          }
         }
         if (!epNode.meta.handlerId && (ep as any).machineName) {
           const ids = sctx.functionIds.get((ep as any).machineName);
@@ -162,6 +168,14 @@ export async function analyzeRepository(root: string, opts: AnalyzeOptions = {})
           sctx.httpCalls.push({ method: 'ANY', url: `http://${host}${m[2] ? ':' + m[2] : ''}${m[3] ?? ''}`, line: i + 1, file: f.rel, evidence: 'config' });
         }
       });
+      // API gateway route table: incoming prefix → downstream service (doors are expanded once every service is known)
+      if (/\.ya?ml$/i.test(f.rel) && !isTestFile(f.rel)) {
+        const routes = parseGatewayRoutes(f.rel, text);
+        if (routes.length) {
+          (sctx.gatewayRoutes ??= []).push(...routes);
+          for (const r of routes) sctx.httpCalls.push({ method: 'PROXY', url: r.targetUrl, line: r.line, file: f.rel, evidence: 'config', proxyPrefix: r.prefix } as any);
+        }
+      }
     }
 
     // ---- OpenAPI specs inside the service dir
@@ -192,7 +206,7 @@ export async function analyzeRepository(root: string, opts: AnalyzeOptions = {})
         const inObjDir = OBJECT_DIR_RE.test(ff.file);
         if (t.kind === 'model' || t.kind === 'enum' && inObjDir || ((t.kind === 'interface' || t.kind === 'type' || t.kind === 'class') && (inObjDir || OBJECT_NAME_RE.test(t.name)))) {
           if (t.fields.length === 0 && t.kind !== 'model') continue;
-          addObject(g, sctx, t.name, t.fields, { file: ff.file, line: t.line, endLine: t.endLine }, t.kind);
+          addObject(g, sctx, t.name, t.fields, { file: ff.file, line: t.line, endLine: t.endLine }, t.kind, undefined, { generated: t.generated, columns: t.columns });
         }
       }
     }
@@ -307,6 +321,7 @@ export async function analyzeRepository(root: string, opts: AnalyzeOptions = {})
   buildStorage(g, ctx);
 
   // ------------------------------------------------------------ connections
+  expandGatewayRoutes(g, ctx);
   progress('Mapping dependencies...');
   resolveConnections(g, ctx);
 
@@ -504,17 +519,79 @@ function buildStructure(g: GraphBuilder, s: ServiceCtx, srcRoot: string) {
       if (toMod !== fromMod) g.addEdge('IMPORTS', fromMod, toMod, { protocol: 'INTERNAL', meta: { evidence: 'import' } });
     }
   }
-  // CALLS between functions (only unambiguous names, capped)
+  // CALLS between functions. Resolution order:
+  //   1. receiver with a declared type (`ownerRepository.findById`) → that class's method; a Spring-Data style
+  //      repository without such a method gets a synthetic machine (`OwnerRepository.findById()`) that reads/writes
+  //      the entity's table — this is what makes Controller → Repository → DB visible in a Voyage.
+  //   2. bare / this. calls → a method of the enclosing class, else the unique function with that name.
+  //   3. receiver of unknown / foreign type → no guess (this is where the old name-only matching produced false roads).
+  const classByName = new Map<string, { fact: ClassFact; file: string; roomId: string }>();
+  for (const ff of s.files) for (const c of ff.classes) if (!classByName.has(c.name)) classByName.set(c.name, { fact: c, file: ff.file, roomId: `cls:${s.cand.id}:${slug(c.name)}` });
+  const qualifiedIds = new Map<string, string>();
+  for (const [name, ids] of s.functionIds) for (const id of ids) { const q = g.getNode(id)?.meta.qualified as string | undefined; if (q) qualifiedIds.set(q, id); void name; }
+  const REPO_READ = /^(find|get|read|load|fetch|search|query|select|count|exists|list|stream|contains|is)/;
+  const REPO_WRITE = /^(save|insert|create|update|delete|remove|persist|merge|store|put|upsert|flush|write|add|modify|patch|increment|decrement|clear|refresh|batch|drop)/;
+  const repoMachine = (cls: { fact: ClassFact; file: string; roomId: string }, method: string): string => {
+    const qualified = `${cls.fact.name}.${method}`;
+    const existing = qualifiedIds.get(qualified);
+    if (existing) return existing;
+    const op = REPO_WRITE.test(method) ? 'write' : REPO_READ.test(method) ? 'read' : 'unknown';
+    const entity = cls.fact.repositoryOf && cls.fact.repositoryOf !== '?' ? cls.fact.repositoryOf : undefined;
+    const table = entity ? classByName.get(entity)?.fact.table ?? entity : undefined;
+    const id = `fn:${s.cand.id}:${slug(cls.file)}:${slug(qualified)}:${cls.fact.line}`;
+    g.addNode({ id, kind: 'function', name: method, displayName: `${method}()`, path: cls.file, source: { file: cls.file, line: cls.fact.line, endLine: cls.fact.endLine }, meta: { qualified, repository: cls.fact.name, entity, table, dbOp: op, inherited: true, paramTypes: op === 'write' && entity ? [entity] : undefined, returnType: entity, description: `${cls.fact.name} inherits ${method}() from Spring Data — ${op === 'write' ? 'writes' : op === 'read' ? 'reads' : 'accesses'} ${table ?? 'its table'}` } });
+    g.contains(cls.roomId, id);
+    qualifiedIds.set(qualified, id);
+    (s.functionIds.get(method) ?? s.functionIds.set(method, []).get(method)!).push(id);
+    if (table) s.tables.push({ name: table, op, file: cls.file, line: cls.fact.line, fnId: id });
+    return id;
+  };
+  // repository methods declared in the interface (`List<Visit> findByPetId(int)`) also access the table
+  for (const [, cls] of classByName) {
+    if (!cls.fact.repositoryOf) continue;
+    const entity = cls.fact.repositoryOf !== '?' ? cls.fact.repositoryOf : undefined;
+    const table = entity ? classByName.get(entity)?.fact.table ?? entity : undefined;
+    for (const m of cls.fact.methods) {
+      const id = qualifiedIds.get(`${cls.fact.name}.${m.name}`);
+      if (!id) continue;
+      const op = REPO_WRITE.test(m.name) ? 'write' : REPO_READ.test(m.name) ? 'read' : 'unknown';
+      const n = g.getNode(id)!;
+      Object.assign(n.meta, { repository: cls.fact.name, entity, table, dbOp: op });
+      if (table) s.tables.push({ name: table, op, file: cls.file, line: m.line, fnId: id });
+    }
+  }
   let calls = 0;
   for (const ff of s.files) {
+    const enclosing = (fnName: string, line: number) => ff.classes.find((c) => c.methods.some((m) => m.name === fnName && m.line <= line && line <= Math.max(m.endLine, m.line)));
     for (const c of ff.calls) {
       if (calls > 3000) break;
       const fromIds = s.functionIds.get(c.caller) ?? [];
-      const toIds = s.functionIds.get(c.callee) ?? [];
-      if (toIds.length !== 1) continue;
-      const from = fromIds.find((id) => id.includes(slug(ff.file))) ?? fromIds[0];
-      if (!from || from === toIds[0]) continue;
-      g.addEdge('CALLS', from, toIds[0], { protocol: 'INTERNAL', meta: { source: { file: ff.file, line: c.line } } });
+      const from = fromIds.find((id) => id.includes(slug(ff.file)) && (g.getNode(id)?.source?.line ?? 0) <= c.line && c.line <= (g.getNode(id)?.source?.endLine ?? Infinity)) ?? fromIds.find((id) => id.includes(slug(ff.file))) ?? fromIds[0];
+      if (!from) continue;
+      let to: string | undefined;
+      if (c.receiverType) {
+        const cls = classByName.get(c.receiverType.replace(/^[\w.]*\./, ''));
+        if (cls) {
+          to = qualifiedIds.get(`${cls.fact.name}.${c.callee}`);
+          if (!to && cls.fact.repositoryOf) to = repoMachine(cls, c.callee);
+        } else if (/Repository$|Dao$|Store$|Mapper$/.test(c.receiverType) && s.functionIds.get(c.callee)?.length === 1) {
+          to = s.functionIds.get(c.callee)![0];
+        }
+        // typed receiver of a class outside this service (framework / library object): no edge
+      } else if (c.receiver === undefined) {
+        const own = enclosing(c.caller, c.line);
+        to = own ? qualifiedIds.get(`${own.name}.${c.callee}`) : undefined;
+        if (!to) {
+          const toIds = s.functionIds.get(c.callee) ?? [];
+          if (toIds.length === 1) to = toIds[0];
+        }
+      } else if (c.receiver !== '?' && !/^(java|kotlin|scala|csharp)$/.test(ff.lang)) {
+        // untyped receiver in a dynamic language: keep the old unique-name behaviour
+        const toIds = s.functionIds.get(c.callee) ?? [];
+        if (toIds.length === 1) to = toIds[0];
+      }
+      if (!to || from === to) continue;
+      g.addEdge('CALLS', from, to, { protocol: 'INTERNAL', meta: { source: { file: ff.file, line: c.line }, receiver: c.receiver, receiverType: c.receiverType } });
       calls++;
     }
   }
@@ -529,10 +606,12 @@ function addFunction(g: GraphBuilder, s: ServiceCtx, roomId: string, qualified: 
   s.functionIds.set(name, arr);
 }
 
-function addObject(g: GraphBuilder, s: ServiceCtx, name: string, fields: string[], source: { file: string; line?: number; endLine?: number }, kind: string, description?: string) {
+function addObject(g: GraphBuilder, s: ServiceCtx, name: string, fields: string[], source: { file: string; line?: number; endLine?: number }, kind: string, description?: string, extra?: { generated?: string[]; columns?: Record<string, string> }) {
   const id = `obj:${s.cand.id}:${slug(name)}`;
   const n = g.addNode({ id, kind: 'object', name, displayName: name, description, path: source.file, source: source as any, meta: { fields, kind } });
   if (n.meta.fields && (n.meta.fields as string[]).length < fields.length) n.meta.fields = fields;
+  if (extra?.generated?.length) n.meta.generated = [...new Set([...((n.meta.generated as string[] | undefined) ?? []), ...extra.generated])];
+  if (extra?.columns && Object.keys(extra.columns).length) n.meta.columns = { ...((n.meta.columns as Record<string, string> | undefined) ?? {}), ...extra.columns };
   g.addEdge('HAS_OBJECT', s.node.id, id);
 }
 
@@ -735,4 +814,43 @@ function assignDomains(g: GraphBuilder, ctx: AnalysisContext, config: VoyageConf
   // If everything landed in one "General" domain for a single-service repo, split by top-level modules for a nicer world
   const domains = g.nodesOfKind('domain');
   for (const d of domains) d.meta.services = g.children(d.id).length;
+}
+
+/**
+ * A gateway route (`/api/customer/** → customers-service`, StripPrefix=2) exposes every door of the downstream
+ * service at the gateway: synthesize those doors (`GET /api/customer/owners/{ownerId}` on the gateway) and remember
+ * which downstream door they forward to, so a Voyage can start at the entrance and continue into the service.
+ */
+function expandGatewayRoutes(g: GraphBuilder, ctx: AnalysisContext) {
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+  for (const gw of ctx.services) {
+    if (!gw.gatewayRoutes?.length) continue;
+    for (const route of gw.gatewayRoutes) {
+      const target = ctx.services.find((s) => s !== gw && s.aliases.has(norm(route.target)));
+      if (!target) continue;
+      let count = 0;
+      for (const ep of [...target.endpoints]) {
+        if ((ep as any).proxyTo) continue; // never chain gateway-of-gateway doors
+        const p = gatewayPathFor(route, ep.path);
+        if (!p) continue;
+        const method = ep.method;
+        const epId = `ep:${gw.cand.id}:${slug(`${method} ${p}`)}`;
+        if (g.getNode(epId)) continue; // a real handler on the gateway wins (e.g. an aggregating controller)
+        const epNode = g.addNode({
+          id: epId,
+          kind: 'endpoint',
+          name: `${method} ${p}`,
+          displayName: `${method} ${p}`,
+          source: { file: route.file, line: route.line },
+          description: `route ${route.id}: ${route.prefix}/** → ${route.target}${route.strip ? ` (StripPrefix=${route.strip})` : ''}`,
+          meta: { method, path: p, protocol: ep.protocol ?? 'REST', proxyTo: ep.nodeId, proxyService: target.node.id, route: route.id, routePrefix: route.prefix, strip: route.strip, evidence: 'config', input: ep.input, output: ep.output },
+        });
+        g.addEdge('HAS_ENDPOINT', gw.node.id, epId);
+        gw.endpoints.push({ method, path: p, line: route.line, nodeId: epId, file: route.file, input: ep.input, output: ep.output, protocol: ep.protocol, proxyTo: ep.nodeId } as any);
+        void epNode;
+        count++;
+      }
+      if (count) g.warnings.push(`gateway ${gw.cand.name}: route ${route.id} exposes ${count} door(s) of ${target.cand.name} under ${route.prefix}`);
+    }
+  }
 }

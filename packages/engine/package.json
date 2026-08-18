@@ -1,6 +1,6 @@
 {
   "name": "@code-voyage/engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Code.Voyage analysis engine: repository -> Software Knowledge Graph -> World",
   "bin": {

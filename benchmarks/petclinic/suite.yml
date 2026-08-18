@@ -1,0 +1,23 @@
+# Code.Voyage Benchmark — PetClinic
+#
+# The first standard benchmark suite. Every case is a Voyage with a hand-written
+# ground truth (expected nodes / edges / transports). `voyage bench benchmarks/petclinic`
+# analyzes the repo cold (no voyage.yml hints), builds the world + voyages, and scores
+# each case: node recall, edge precision/recall, false edges, evidence coverage.
+#
+# Repo: https://github.com/spring-petclinic/spring-petclinic-microservices
+# Clone with: pnpm sample:petclinic
+name: Code.Voyage Benchmark — PetClinic
+repo: ../../examples/spring-petclinic-microservices
+clone: https://github.com/spring-petclinic/spring-petclinic-microservices
+world: world.yml
+cases:
+  - B01-find-owner.yml
+  - B02-add-visit.yml
+  - B03-full-page-aggregate.yml
+# Pass thresholds applied to every case (a case may tighten them).
+thresholds:
+  nodeRecall: 0.9
+  edgeRecall: 0.9
+  falseEdges: 0
+  evidenceCoverage: 1.0

@@ -1,0 +1,60 @@
+# B03 — Full Page Aggregate  ⭐⭐⭐  (aggregating gateway + branched flow)
+#
+# Business question: load the owner-details page (owner + pets + every pet's visits).
+#
+# NOTE on ground truth vs. the mental model: in spring-petclinic-microservices the aggregation
+# lives in ApiGatewayController.getOwnerDetails(): it calls Customers first and, with the pet ids
+# it gets back, Visits. Vets is a *separate* page (GET api/vet/vets), it is not part of this
+# aggregate. So the real shape is a fork with a data dependency between the branches:
+#
+#   Browser (owner-details.controller.js: GET api/gateway/owners/{ownerId})
+#     ↓
+#   API Gateway   GET /api/gateway/owners/{ownerId}   ApiGatewayController.getOwnerDetails()
+#     ├──▶ CustomersServiceClient.getOwner()      GET http://customers-service/owners/{ownerId}
+#     │        ↓ Customers Service · OwnerResource.findOwner() → OwnerRepository.findById() → owners (READ)
+#     └──▶ VisitsServiceClient.getVisitsForPets()  GET http://visits-service/pets/visits?petId=…
+#              ↓ Visits Service · VisitResource.read() → VisitRepository.findByPetIdIn() → visits (READ)
+#     ↓
+#   aggregate → OwnerDetails (owner + pets[].visits[])
+#
+# This is the V0.2.1 stress test: a Journey that forks into parallel sub-paths and merges.
+# A linear A→B→C→D engine will show the two branches as siblings under the gateway step at best.
+id: B03
+name: Full Page Aggregate
+difficulty: 3
+question: Load the owner-details page (owner + pets + visits) in one call.
+entry:
+  building: api-gateway
+  method: GET
+  path: /api/gateway/owners/{ownerId}
+  browser: spring-petclinic-api-gateway/src/main/resources/static/scripts/owner-details/owner-details.controller.js
+expected:
+  nodes:
+    - { id: gateway,    building: api-gateway, function: ApiGatewayController.getOwnerDetails }
+    - { id: cclient,    building: api-gateway, function: CustomersServiceClient.getOwner }
+    - { id: vclient,    building: api-gateway, function: VisitsServiceClient.getVisitsForPets }
+    - { id: customers,  building: customers-service, function: OwnerResource.findOwner }
+    - { id: orepo,      building: customers-service, function: OwnerRepository.findById }
+    - { id: cdb,        building: customers-service-db, table: owners }
+    - { id: visits,     building: visits-service, function: VisitResource.read }
+    - { id: vrepo,      building: visits-service, function: VisitRepository.findByPetIdIn }
+    - { id: vdb,        building: visits-service-db, table: visits }
+  edges:
+    - { from: gateway,   to: cclient,   transport: INTERNAL }
+    - { from: gateway,   to: vclient,   transport: INTERNAL }
+    - { from: cclient,   to: customers, transport: REST }
+    - { from: vclient,   to: visits,    transport: REST }
+    - { from: customers, to: orepo,     transport: INTERNAL }
+    - { from: orepo,     to: cdb,       transport: DB, op: read }
+    - { from: visits,    to: vrepo,     transport: INTERNAL }
+    - { from: vrepo,     to: vdb,       transport: DB, op: read }
+  transports: [REST, INTERNAL, DB]
+  # Branch structure: both service hops fan out from the gateway handler (siblings, not a chain).
+  branches:
+    from: gateway
+    to: [customers, visits]
+  cargo:
+    output: OwnerDetails
+forbidden:
+  buildings: [vets-service, genai-service, config-server, discovery-server]
+  functions: [OwnerResource.createOwner, OwnerResource.updateOwner, VisitResource.create, PetResource.*]

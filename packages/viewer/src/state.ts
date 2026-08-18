@@ -2,8 +2,8 @@ import type { Building, District, GraphEdge, GraphNode, KnowledgeGraph, Road, Vo
 
 export type SelKind = 'building' | 'road' | 'district' | 'floor' | 'room' | 'machine' | 'door' | 'hall' | 'topic' | 'blueprint' | 'controlroom' | 'object' | 'column' | 'voyage' | 'field';
 
-export interface Layers { services: boolean; apis: boolean; databases: boolean; queues: boolean; externals: boolean; routes: boolean; labels: boolean; docs: boolean }
-export const DEFAULT_LAYERS: Layers = { services: true, apis: true, databases: true, queues: true, externals: true, routes: true, labels: true, docs: false };
+export interface Layers { services: boolean; apis: boolean; databases: boolean; queues: boolean; externals: boolean; routes: boolean; labels: boolean; classes: boolean; functions: boolean; docs: boolean }
+export const DEFAULT_LAYERS: Layers = { services: true, apis: true, databases: true, queues: true, externals: true, routes: true, labels: true, classes: false, functions: false, docs: false };
 export interface Selection {
   kind: SelKind;
   id: string; // world-level id (building id, road id, floor id, room id, machine id, door id, hall id, topic id, bp id, obj id) or 'controlroom:<buildingId>'
@@ -129,7 +129,9 @@ class Store {
     this.voyageDone = true;
     this.emit('voyage');
   }
+  layersTouched = false;
   setLayers(l: Partial<Layers>) {
+    this.layersTouched = true;
     this.layers = { ...this.layers, ...l };
     this.emit('layers');
   }

@@ -123,7 +123,7 @@ export interface GraphEdge {
 }
 
 export interface KnowledgeGraph {
-  version: '0.1';
+  version: '0.2';
   system: { id: string; name: string; root: string };
   generatedAt: string;
   nodes: GraphNode[];
