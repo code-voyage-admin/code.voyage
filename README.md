@@ -25,7 +25,7 @@ Then open **http://localhost:4173** — you'll see the voyage begin (loading seq
 To explore your own repository:
 
 ```bash
-pnpm serve /path/to/your/repo         # or: node packages/engine/dist/cli.js serve /path/to/repo --open
+pnpm serve /path/to/your/repo         # runs the built CLI (node packages/engine/dist/cli.js); add --open to launch the browser
 ```
 
 or click **⛵ START VOYAGE** in the UI and paste a local path. The world is also written to `<repo>/.voyage/{graph,world}.json`.
@@ -33,7 +33,7 @@ or click **⛵ START VOYAGE** in the UI and paste a local path. The world is als
 Development (hot reload for the viewer, proxying `/api` to the engine on :4173):
 
 ```bash
-pnpm serve examples/sample-world      # terminal 1 — engine + API
+pnpm dev:engine examples/sample-world # terminal 1 — engine + API (tsx, hot reload)
 pnpm dev                              # terminal 2 — Vite dev server on http://localhost:5173
 ```
 
