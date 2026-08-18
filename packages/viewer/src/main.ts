@@ -11,6 +11,10 @@ import { PlayerBar } from './ui/voyage-panel';
 import { MiniMap } from './ui/minimap';
 import { LayersPanel } from './ui/layers';
 import { AskTheWorld } from './ui/ask';
+import { Environment } from './scene/environment';
+import { Trains } from './scene/trains';
+import { Achievements, Presence, loadProfile } from './ui/traveller';
+import { SkyPanel } from './ui/sky';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const labels = document.getElementById('labels')!;
@@ -86,7 +90,33 @@ const ask = new AskTheWorld({
   highlightBuildings: (ids) => inspector.highlightBuildings(ids),
 });
 void ask;
-viewer.onFrame = (now, dt) => { player.update(now, dt); minimap.update(); };
+// ------------------------------------------------------------ P2: atmosphere, trains, traveller identity, presence, achievements
+const env = new Environment(viewer);
+const trains = new Trains(viewer.worldScene);
+const profile = loadProfile();
+const sky = new SkyPanel(env, profile);
+const achievements = new Achievements();
+const presence = new Presence(viewer, profile);
+sky.onProfile = () => minimap.render?.();
+store.on('world', () => {
+  env.collectWindows();
+  trains.build(store.world?.roads ?? []);
+});
+store.on('layers', () => trains.setVisible(store.layers.queues && store.layers.routes));
+store.on('inside', () => trains.setVisible(!store.inside && store.layers.queues));
+minimap.avatar = () => profile.avatar;
+minimap.others = () => [...presence.others.values()];
+viewer.onFrame = (now, dt) => {
+  player.update(now, dt);
+  minimap.update();
+  env.update(dt);
+  trains.update(dt);
+  if (env.daylight === 0) achievements.unlock('night');
+};
+document.addEventListener('voyage:ask', () => achievements.unlock('ask'));
+document.addEventListener('voyage:teleport', () => achievements.unlock('teleport'));
+document.addEventListener('voyage:code', () => achievements.unlock('code'));
+document.addEventListener('voyage:blueprint', () => achievements.unlock('blueprint'));
 store.on('world', () => viewer.applyLayers());
 search.onVoyage = (id, field) => selectVoyage(id, field);
 store.on('selection', () => {

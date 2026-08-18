@@ -73,6 +73,8 @@ V0.1 answered *what does my software look like?* V0.2 answers **how does somethi
 * **Navigation** — **Teleport** (`/` or ⌘K) now includes voyages and fields; **Mini-map** (top right: districts, buildings, YOU, live voyage route — click to fly); **World Layers** (`L`: services / APIs / databases / queues / externals / routes / labels + Architecture / Data / API / Documentation views).
 * **Ask the World** (`A`) — spatial Q&A: *Where is paymentId created?* · *What uses Risk Engine?* · *What happens after POST /payments?* · *Where is Payment stored?* · *What connects Payment Service and Ledger Service?* · *Why is Old Refund Service isolated?* · *Where is the architecture document for Payment Service?* Answers teleport, highlight and show evidence. Deterministic rules first; optional Claude fallback via `/api/ask` (only a secret-free world summary is sent — never code, config values or example data).
 
+* **P2 extras** — trains and trucks shuttle on Kafka railways / RabbitMQ routes and the cargo rides a shipment vehicle; branching flows fan out as ghost cargos (several consumers of one topic, several calls from one function); **custom avatar & name** (⛵ button), **day/night cycle & weather** (☀️/🌙/🌧/🌨/🌫 — atmosphere only, no software meaning), **multiplayer-lite presence** (everyone connected to the same engine sees each other's avatar in the world and on the mini-map — `/api/presence`), **building customization** in `voyage.yml` (`services.<name>.style: { color, emoji, height, sign }`), and **achievements / XP** (🏅 — Landfall, Bon voyage, Follow the flow, Island hopper, Cartographer…).
+
 Not in V0.2 (reserved for **Live Voyage**): OpenTelemetry, real traffic, production data, metrics, incidents.
 
 ## Repository layout
@@ -106,6 +108,7 @@ services:
   payment-service:
     displayName: Payment Service
     kind: backend              # backend | engine | worker | frontend | gateway | library
+    style: { color: '#4f8cff', emoji: '💳', height: 18, sign: 'PAYMENTS' }   # optional look
     docs:                      # blueprints hosted elsewhere
       - { title: Payment Architecture, url: https://notion.so/…, type: architecture }
 docs:                          # system-level blueprints

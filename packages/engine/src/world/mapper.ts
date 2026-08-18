@@ -383,6 +383,7 @@ function makeBuilding(ix: Index, n: GraphNode): Building {
       h = clamp(3 + floors.length * 1.6 + Math.sqrt(loc) / 25, 4, 28);
   }
 
+  if ((n.meta.style as any)?.height) h = clamp(Number((n.meta.style as any).height), 2, 40);
   return {
     id: `b:${n.id}`,
     nodeId: n.id,
@@ -408,6 +409,7 @@ function makeBuilding(ix: Index, n: GraphNode): Building {
     tech: n.meta.tech as string | undefined,
     languages: n.meta.languages as string[] | undefined,
     inferred: n.meta.inferred as boolean | undefined,
+    style: n.meta.style as Building['style'],
   };
 }
 

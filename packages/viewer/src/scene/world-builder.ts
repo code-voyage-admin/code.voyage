@@ -129,7 +129,7 @@ export function buildWorld(world: World): WorldObjects {
 }
 
 export function buildingLabelHtml(b: Building): string {
-  const icon = { backend: '🏢', engine: '🏭', worker: '🏭', frontend: '🏪', gateway: '🏛', library: '🏠', database: '🛢', broker: '🚉', external: '🌐' }[b.kind] ?? '🏢';
+  const icon = b.style?.emoji ?? ({ backend: '🏢', engine: '🏭', worker: '🏭', frontend: '🏪', gateway: '🏛', library: '🏠', database: '🛢', broker: '🚉', external: '🌐' }[b.kind] ?? '🏢');
   const badge = b.status === 'isolated' ? '<span class="badge isolated">🏝 LONELY ISLAND</span>' : b.status === 'deprecated' ? '<span class="badge deprecated">deprecated</span>' : '';
   const sub =
     b.kind === 'database'

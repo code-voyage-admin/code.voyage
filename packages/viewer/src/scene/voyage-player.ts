@@ -7,6 +7,7 @@ import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { store } from '../state';
 import type { Building, Voyage, VoyageStep } from '../types';
 import type { Viewer } from './viewer';
+import { makeTrain } from './trains';
 
 const DWELL_MS = 2200; // pause at each stop when playing
 const MIN_TRAVEL_MS = 700;
@@ -34,6 +35,10 @@ export class VoyagePlayer {
   private dwellStart = 0;
   private targetStep = 0;
   private pulse = 0;
+  /** shipment vehicle the cargo rides on railway / logistics legs */
+  private vehicle?: THREE.Group;
+  /** ghost cargos for fan-out branches (several consumers of one shipment, several calls from one function) */
+  private ghosts: { mesh: THREE.Mesh; leg: Leg; start: number; dur: number; label: CSS2DObject }[] = [];
   onArrive?: (step: number) => void;
   onComplete?: () => void;
 
@@ -90,6 +95,8 @@ export class VoyagePlayer {
   stop() {
     this.voyage = undefined;
     this.phase = 'idle';
+    this.removeVehicle();
+    this.clearGhosts();
     this.leg = undefined;
     this.root.visible = false;
     this.clearGroup(this.trail);
@@ -172,7 +179,44 @@ export class VoyagePlayer {
     this.targetStep = nextIdx;
     this.phase = 'travel';
     this.cargo.position.copy(from);
+    // ride a train / truck when the leg is a shipment
+    this.removeVehicle();
+    if (step.transport?.type === 'railway' || step.transport?.type === 'logistics') {
+      this.vehicle = makeTrain(step.transport.type);
+      this.root.add(this.vehicle);
+    }
+    // fan-out: other branches leaving the same parent travel at the same time as ghost cargos
+    this.clearGhosts();
+    const siblings = this.voyage.steps.map((s, i) => ({ s, i })).filter(({ s, i }) => i > nextIdx && (s.parent ?? i - 1) === fromIdx && s.buildingId !== this.voyage!.steps[fromIdx].buildingId);
+    for (const { s: sib, i } of siblings.slice(0, 4)) {
+      const gto = this.positions[i].clone();
+      const gd = from.distanceTo(gto);
+      const gmid = new THREE.Vector3((from.x + gto.x) / 2, Math.max(from.y, gto.y) + Math.min(14, 3 + gd * 0.12), (from.z + gto.z) / 2);
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.7, 16, 12), new THREE.MeshStandardMaterial({ color: 0xffd36e, emissive: 0xffb020, emissiveIntensity: 1, transparent: true, opacity: 0.75 }));
+      const el = document.createElement('div');
+      el.className = 'lbl cargo ghost';
+      el.textContent = `📦 → ${sib.title}`;
+      const label = new CSS2DObject(el);
+      label.center.set(0.5, 1.4);
+      mesh.add(label);
+      mesh.position.copy(from);
+      this.root.add(mesh);
+      this.ghosts.push({ mesh, leg: { from: from.clone(), to: gto, mid: gmid }, start: performance.now(), dur: THREE.MathUtils.clamp(gd * 45, MIN_TRAVEL_MS, MAX_TRAVEL_MS) / store.speed, label });
+    }
     if (store.follow) this.cameraTravel(fromIdx, nextIdx);
+  }
+  private removeVehicle() {
+    if (this.vehicle) {
+      this.root.remove(this.vehicle);
+      this.vehicle = undefined;
+    }
+  }
+  private clearGhosts() {
+    for (const g of this.ghosts) {
+      g.label.element.remove();
+      this.root.remove(g.mesh);
+    }
+    this.ghosts = [];
   }
 
   // ------------------------------------------------------------ per frame
@@ -187,11 +231,27 @@ export class VoyagePlayer {
       const k = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
       const p = this.legPoint(this.leg, k);
       this.cargo.position.copy(p);
+      if (this.vehicle) {
+        const ahead = this.legPoint(this.leg, Math.min(1, k + 0.02));
+        this.vehicle.position.set(p.x, 0.15, p.z);
+        this.vehicle.lookAt(ahead.x, 0.15, ahead.z);
+        this.cargo.position.y = Math.max(p.y, 1.6);
+      }
       if (store.follow) this.cameraFollowCargo(p);
       if (t >= 1) {
         this.arrive(this.targetStep);
       }
-    } else if (this.phase === 'dwell' && store.playing) {
+    }
+    // ghost cargos (fan-out branches)
+    for (const g of this.ghosts) {
+      const gt = Math.min(1, (now - g.start) / g.dur);
+      const gk = gt < 0.5 ? 2 * gt * gt : 1 - Math.pow(-2 * gt + 2, 2) / 2;
+      g.mesh.position.copy(this.legPoint(g.leg, gk));
+      (g.mesh.material as THREE.MeshStandardMaterial).opacity = gt < 0.85 ? 0.75 : 0.75 * (1 - (gt - 0.85) / 0.15);
+      g.label.element.style.opacity = String(gt < 0.85 ? 1 : 1 - (gt - 0.85) / 0.15);
+    }
+    if (this.ghosts.length && this.ghosts.every((g) => now - g.start > g.dur + 400)) this.clearGhosts();
+    if (this.phase === 'dwell' && store.playing) {
       const dwell = DWELL_MS / store.speed;
       if (now - this.dwellStart > dwell) this.advance();
     }
@@ -204,6 +264,7 @@ export class VoyagePlayer {
   }
   private arrive(i: number) {
     if (!this.voyage) return;
+    this.removeVehicle();
     this.phase = 'dwell';
     this.dwellStart = performance.now();
     this.leg = undefined;

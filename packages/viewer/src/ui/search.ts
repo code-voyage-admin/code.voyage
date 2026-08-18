@@ -108,6 +108,7 @@ export class Search {
   }
   onVoyage?: (id: string, field?: string) => void;
   private go(e: Entry) {
+    document.dispatchEvent(new CustomEvent('voyage:teleport'));
     this.hide();
     this.input.blur();
     if (e.kind === 'voyage') { this.onVoyage?.(e.id); return; }

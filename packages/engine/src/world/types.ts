@@ -113,6 +113,8 @@ export interface Building {
   tech?: string;
   languages?: string[];
   inferred?: boolean;
+  /** custom look from voyage.yml (color, emoji, height, roof, sign) */
+  style?: { color?: string; emoji?: string; height?: number; roof?: string; sign?: string };
 }
 
 export type RoadType = 'road' | 'express' | 'energy' | 'railway' | 'logistics' | 'pipe' | 'cargo' | 'corridor' | 'bridge';

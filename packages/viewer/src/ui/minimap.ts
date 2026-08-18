@@ -13,6 +13,9 @@ export class MiniMap {
   private scale = 1;
   private ox = 0;
   private oz = 0;
+  avatar: () => string = () => '🧭';
+  others: () => { name: string; avatar: string; x: number; z: number }[] = () => [];
+  render?: () => void;
   constructor(private viewer: Viewer) {
     this.el = document.createElement('div');
     this.el.id = 'minimap';
@@ -120,7 +123,15 @@ export class MiniMap {
     c.moveTo(X(cam.x), Z(cam.z));
     c.lineTo(X(t.x), Z(t.z));
     c.stroke();
-    c.font = '9px sans-serif';
-    c.fillText('YOU', X(cam.x) + 5, Z(cam.z) + 3);
+    c.font = '11px sans-serif';
+    c.fillText(`${this.avatar()} YOU`, X(cam.x) + 5, Z(cam.z) + 4);
+    // other travellers
+    for (const o of this.others()) {
+      c.fillStyle = '#9fc3ff';
+      c.beginPath();
+      c.arc(X(o.x), Z(o.z), 3, 0, Math.PI * 2);
+      c.fill();
+      c.fillText(`${o.avatar} ${o.name}`, X(o.x) + 5, Z(o.z) + 4);
+    }
   }
 }
