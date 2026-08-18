@@ -4,8 +4,14 @@
     {
       "name": "voyage-engine",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@code-voyage/engine", "exec", "tsx", "src/cli.ts", "serve", "../../examples/spring-petclinic-microservices", "--port", "4180"],
+      "runtimeArgs": ["--filter", "code.voyage", "exec", "tsx", "src/cli.ts", "serve", "../../examples/spring-petclinic-microservices", "--port", "4180"],
       "port": 4180
+    },
+    {
+      "name": "website",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8765", "--directory", "website"],
+      "port": 8765
     }
   ]
 }

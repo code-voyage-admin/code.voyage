@@ -1,0 +1,71 @@
+{
+  "name": "@code-voyage/desktop",
+  "productName": "Code.Voyage",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Code.Voyage desktop app — open a repository and explore it as a 3D world.",
+  "license": "MIT",
+  "author": "Code.Voyage <hi@code.voyage>",
+  "main": "src/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "pnpm build && electron .",
+    "dist:mac": "pnpm build && electron-builder --mac --publish never",
+    "dist:dir": "pnpm build && electron-builder --mac --dir --publish never"
+  },
+  "devDependencies": {
+    "code.voyage": "workspace:*",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.0"
+  },
+  "build": {
+    "appId": "dev.codevoyage.app",
+    "productName": "Code.Voyage",
+    "artifactName": "Code.Voyage-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "../../release/desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "dist/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "dist/engine/**"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.icns",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "artifactName": "Code.Voyage-${version}-${arch}.${ext}"
+    },
+    "npmRebuild": false,
+    "nodeGypRebuild": false
+  },
+  "homepage": "https://code.voyage",
+  "bugs": {
+    "email": "hi@code.voyage"
+  }
+}

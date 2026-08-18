@@ -1,0 +1,113 @@
+{
+  "name": "code-voyage",
+  "displayName": "Code.Voyage",
+  "description": "Turn the current workspace into an explorable 3D world: districts, buildings, routes and voyages built from your code.",
+  "version": "0.2.0",
+  "publisher": "code-voyage",
+  "private": true,
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.85.0",
+    "node": ">=20"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "architecture",
+    "3d",
+    "visualization",
+    "microservices",
+    "knowledge graph"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "codeVoyage.open",
+        "title": "Code.Voyage: Open World",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "codeVoyage.openInBrowser",
+        "title": "Code.Voyage: Open World in Browser"
+      },
+      {
+        "command": "codeVoyage.reanalyze",
+        "title": "Code.Voyage: Re-analyze Workspace"
+      },
+      {
+        "command": "codeVoyage.stop",
+        "title": "Code.Voyage: Stop Engine"
+      },
+      {
+        "command": "codeVoyage.showLog",
+        "title": "Code.Voyage: Show Engine Log"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "codeVoyage.open",
+          "group": "navigation",
+          "when": "codeVoyage.hasWorkspace"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "codeVoyage.open",
+          "group": "z_codeVoyage",
+          "when": "explorerResourceIsFolder"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Code.Voyage",
+      "properties": {
+        "codeVoyage.port": {
+          "type": "number",
+          "default": 4173,
+          "description": "Preferred port for the local engine (falls back to the next free port if taken)."
+        },
+        "codeVoyage.openIn": {
+          "type": "string",
+          "enum": [
+            "panel",
+            "browser"
+          ],
+          "default": "panel",
+          "description": "Where to show the world: an editor panel (webview) or the system browser."
+        },
+        "codeVoyage.ai": {
+          "type": "boolean",
+          "default": false,
+          "description": "Refine domains/names with Claude (needs ANTHROPIC_API_KEY in the environment)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "package": "pnpm build && vsce package --no-dependencies --out ../../release/",
+    "vscode:prepublish": "pnpm build"
+  },
+  "devDependencies": {
+    "code.voyage": "workspace:*",
+    "@types/node": "^20.16.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.3"
+  },
+  "author": "Code.Voyage <hi@code.voyage>",
+  "homepage": "https://code.voyage",
+  "bugs": {
+    "email": "hi@code.voyage"
+  }
+}

@@ -1,4 +1,6 @@
-# ⛵ Code.Voyage v0.2 — *Your software is a world. Go explore it. Follow the journey.*
+<p align="center"><img src="assets/brand/logo-lockup.svg" alt="Code.Voyage" width="420"></p>
+
+# Code.Voyage v0.2 — *Your software is a world. Go explore it. Follow the journey.*
 
 Code.Voyage turns a real software repository into an explorable, Minecraft-like 3D world:
 **Districts** (business domains) → **Buildings** (services) → **Floors** (modules) → **Rooms** (classes / files) → **Machines** (functions) → **Source code**.
@@ -44,7 +46,7 @@ pnpm dev                              # terminal 2 — Vite dev server on http:/
 
 | # | Capability | Where |
 |---|---|---|
-| 1 | Start Voyage — connect a repository (local path, GitHub clone dir…) | Start Voyage dialog / `voyage serve <repo>` |
+| 1 | Start Voyage — connect a repository (local path, GitHub clone dir…) | Start Voyage dialog / `code.voyage serve <repo>` |
 | 2 | Analyze software structure (TS/JS via AST; Python/Go/Java/Kotlin/Ruby/PHP/C#/Rust via patterns) | `packages/engine/src/analyzers/*` |
 | 3 | Software Knowledge Graph (nodes: system, domain, service, module, class, function, endpoint, database, table, column, broker, topic, external, document, config, object; edges: CONTAINS, HAS_ENDPOINT, DEPENDS_ON, PRODUCES, CONSUMES, READS_WRITES, DOCUMENTED_BY, HAS_CONFIG, IMPORTS, CALLS…) | `graph/types.ts`, `.voyage/graph.json` |
 | 4 | Generate 3D world (districts, buildings sized by code volume, doors, routes, interiors) | `world/mapper.ts` → `.voyage/world.json` |
@@ -83,24 +85,43 @@ Not in V0.2 (reserved for **Live Voyage**): OpenTelemetry, real traffic, product
 ## Repository layout
 
 ```
-packages/engine   @code-voyage/engine  — analyzers, knowledge graph, world mapper, local server, CLI (bin: voyage)
+packages/engine   code.voyage  — analyzers, knowledge graph, world mapper, local server, CLI (bin: code.voyage)
 packages/viewer   @code-voyage/viewer  — Vite + Three.js world (World Map / Explore), navigator, travel guide, search
+packages/vscode   code-voyage (VS Code) — extension: engine + viewer embedded in a webview, "Open in editor" bridge
+packages/desktop  @code-voyage/desktop — Electron mac app: engine in-process, File ▸ Open Repository…, DMG via electron-builder
 examples/nebula-books                — synthetic multi-language sample (TS/Go/Python) used by the regression tests
 examples/spring-petclinic-microservices — reference sample: Spring PetClinic Microservices (cloned, git-ignored)
 benchmarks/                          — Code.Voyage Benchmark suites (ground truth + scorer); first suite: PetClinic (B01–B03)
 docs/WORLD_GRAMMAR.md                — the Software-to-World mapping rules
 ```
 
+## Distribution — CLI · VS Code extension · mac App
+
+All three ship the same engine + viewer; `pnpm build` (viewer → engine, viewer copied into `packages/engine/dist/viewer`) is the shared step.
+
+| Target | Build | Output | Install / run |
+| --- | --- | --- | --- |
+| **CLI** (npm) | `pnpm package:cli` | `release/code.voyage-<v>.tgz` | `npm i -g ./release/code.voyage-<v>.tgz` → `code.voyage serve <repo> --open` (or `npm publish` from `packages/engine`; then `npx code.voyage serve .`) |
+| **VS Code** | `pnpm package:vscode` | `release/code-voyage-<v>.vsix` | `code --install-extension release/code-voyage-<v>.vsix` → status bar **🌐 Voyage** / command *Code.Voyage: Open World* |
+| **mac App** | `pnpm package:mac` | `release/desktop/Code.Voyage-<v>-{arm64,x64}.dmg` (+ `.zip`) | open the DMG, drag to Applications; *File ▸ Open Repository…* (⌘O), or `open -a Code.Voyage <repo>` |
+
+- The npm package is self-contained (engine + built viewer, ~1 MB); `code.voyage serve` needs Node ≥ 20 only.
+- The extension bundles the engine as a single ESM file and runs it with VS Code's own Node runtime (`ELECTRON_RUN_AS_NODE`), so users need no Node install; the world is shown in a webview (`codeVoyage.openIn: panel|browser`). See [packages/vscode/README.md](packages/vscode/README.md).
+- The mac app runs the engine in the Electron main process, remembers recent repositories, and opens files from the world's source view in VS Code/Cursor (`code -g file:line`) when available. The DMG is unsigned (`identity: null`) — set `CSC_LINK`/`CSC_KEY_PASSWORD` and drop `identity: null` in `packages/desktop/package.json` to sign & notarize.
+- Dev loops: `pnpm --filter ./packages/vscode watch` + F5-style *Extension Development Host* pointing at `packages/vscode`; `pnpm --filter ./packages/desktop start [repo]`.
+
 ## CLI
 
 ```
-voyage analyze <repo> [-o <dir>] [--ai] [--name <name>]   analyze → graph.json + world.json + text summary
-voyage serve [repo] [--port 4173] [--ai] [--open]         local server + viewer (analyze the repo if given)
-voyage summary <repo>                                    text summary only (districts, buildings, routes)
-voyage bench <suite-dir> [--case B01] [--json] [-v]      score detected voyages against a ground-truth suite
+code.voyage analyze <repo> [-o <dir>] [--ai] [--name <name>]   analyze → graph.json + world.json + text summary
+code.voyage serve [repo] [--port 4173] [--ai] [--open]         local server + viewer (analyze the repo if given)
+                         [--viewer <dir>]                      (use another built viewer; default: bundled)
+code.voyage summary <repo>                                    text summary only (districts, buildings, routes)
+code.voyage bench <suite-dir> [--case B01] [--json] [-v]      score detected voyages against a ground-truth suite
+code.voyage --version
 ```
 
-`pnpm test` runs the **Code.Voyage Benchmark** (`benchmarks/petclinic`: hand-written ground-truth voyages B01 Find Owner · B02 Add Visit · B03 Full Page Aggregate, scored on node/route recall, false routes and evidence coverage — `voyage bench <suite>`; currently 100%) after 81 regression checks (structure, routes, storage, blueprints, voyages) against Nebula Books, plus Java/Spring checks when the PetClinic sample is cloned.
+`pnpm test` runs the **Code.Voyage Benchmark** (`benchmarks/petclinic`: hand-written ground-truth voyages B01 Find Owner · B02 Add Visit · B03 Full Page Aggregate, scored on node/route recall, false routes and evidence coverage — `code.voyage bench <suite>`; currently 100%) after 81 regression checks (structure, routes, storage, blueprints, voyages) against Nebula Books, plus Java/Spring checks when the PetClinic sample is cloned.
 
 `pnpm bench` runs the **Code.Voyage Benchmark — PetClinic** (`benchmarks/petclinic`): world checks + three Voyages
 (B01 Find Owner ⭐, B02 Add Visit ⭐⭐, B03 Full Page Aggregate ⭐⭐⭐) scored for node recall, route precision/recall,

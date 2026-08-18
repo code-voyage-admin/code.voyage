@@ -1,26 +1,31 @@
 {
-  "name": "code-voyage",
+  "name": "code-voyage-monorepo",
   "version": "0.2.0",
   "private": true,
   "description": "Code.Voyage \u2014 turn a software repository into an explorable Minecraft-like 3D world.",
   "scripts": {
-    "build": "pnpm -r build",
+    "build": "pnpm --filter @code-voyage/viewer build && pnpm --filter code.voyage build",
+    "build:all": "pnpm build && pnpm --filter ./packages/vscode build && pnpm --filter ./packages/desktop build",
+    "package:cli": "pnpm build && mkdir -p release && pnpm --filter code.voyage pack --pack-destination \"$PWD/release\"",
+    "package:vscode": "pnpm build && pnpm --filter ./packages/vscode package",
+    "package:mac": "pnpm build && pnpm --filter ./packages/desktop dist:mac",
     "dev": "pnpm --filter @code-voyage/viewer dev",
     "analyze": "node packages/engine/dist/cli.js analyze",
     "serve": "node packages/engine/dist/cli.js serve",
     "demo": "node packages/engine/dist/cli.js serve . --open",
-    "test": "pnpm --filter @code-voyage/engine test && pnpm run test:bench",
-    "bench": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts bench ../../benchmarks/petclinic",
-    "bench:petclinic": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts bench ../../benchmarks/petclinic",
-    "dev:engine": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts serve",
+    "test": "pnpm --filter code.voyage test && pnpm run test:bench",
+    "bench": "pnpm --filter code.voyage exec tsx src/cli.ts bench ../../benchmarks/petclinic",
+    "bench:petclinic": "pnpm --filter code.voyage exec tsx src/cli.ts bench ../../benchmarks/petclinic",
+    "dev:engine": "pnpm --filter code.voyage exec tsx src/cli.ts serve",
     "predemo": "pnpm build",
     "sample:petclinic": "git clone --depth 1 https://github.com/spring-petclinic/spring-petclinic-microservices examples/spring-petclinic-microservices",
     "demo:petclinic": "node packages/engine/dist/cli.js serve examples/spring-petclinic-microservices --open",
     "demo:nebula": "node packages/engine/dist/cli.js serve examples/nebula-books --open",
-    "test:bench": "sh -c 'if [ -d examples/spring-petclinic-microservices ]; then pnpm --filter @code-voyage/engine exec tsx src/cli.ts bench ../../benchmarks/petclinic; else echo \"PetClinic sample not cloned (pnpm sample:petclinic) \u2014 benchmark skipped\"; fi'"
+    "test:bench": "sh -c 'if [ -d examples/spring-petclinic-microservices ]; then pnpm --filter code.voyage exec tsx src/cli.ts bench ../../benchmarks/petclinic; else echo \"PetClinic sample not cloned (pnpm sample:petclinic) \u2014 benchmark skipped\"; fi'"
   },
   "packageManager": "pnpm@10.33.0",
   "pnpm": {
+    "onlyBuiltDependencies": ["esbuild", "electron", "@vscode/vsce-sign", "keytar", "electron-winstaller", "dmg-license"],
     "supportedArchitectures": {
       "os": [
         "darwin",

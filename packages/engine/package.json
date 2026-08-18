@@ -1,16 +1,45 @@
 {
-  "name": "@code-voyage/engine",
+  "name": "code.voyage",
   "version": "0.2.0",
   "type": "module",
-  "description": "Code.Voyage analysis engine: repository -> Software Knowledge Graph -> World",
+  "description": "Code.Voyage analysis engine + CLI: repository -> Software Knowledge Graph -> explorable 3D World",
+  "license": "MIT",
+  "keywords": [
+    "code-visualization",
+    "architecture",
+    "knowledge-graph",
+    "3d",
+    "spring",
+    "microservices"
+  ],
   "bin": {
-    "voyage": "./dist/cli.js"
+    "code.voyage": "./dist/cli.js"
   },
   "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "!dist/test"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/bundle-viewer.mjs",
     "test": "tsx src/test/run.ts",
-    "cli": "tsx src/cli.ts"
+    "cli": "tsx src/cli.ts",
+    "prepack": "pnpm build"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",
@@ -20,5 +49,10 @@
   "devDependencies": {
     "@types/node": "^20.16.0",
     "tsx": "^4.19.0"
+  },
+  "author": "Code.Voyage <hi@code.voyage>",
+  "homepage": "https://code.voyage",
+  "bugs": {
+    "email": "hi@code.voyage"
   }
 }
