@@ -6,6 +6,11 @@ import { Inspector, type InspectorActions } from './ui/inspector';
 import { Navigator } from './ui/navigator';
 import { Search } from './ui/search';
 import { hideLoading, initModal, showBanner, showLoading } from './ui/overlays';
+import { VoyagePlayer } from './scene/voyage-player';
+import { PlayerBar } from './ui/voyage-panel';
+import { MiniMap } from './ui/minimap';
+import { LayersPanel } from './ui/layers';
+import { AskTheWorld } from './ui/ask';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const labels = document.getElementById('labels')!;
@@ -34,9 +39,60 @@ viewer.onEnterRequest = (b) => actions.enter(b.id, 0);
 const inspector = new Inspector(actions);
 const navigator = new Navigator(actions);
 const search = new Search(actions);
-void inspector;
-void navigator;
-void search;
+
+// ------------------------------------------------------------ V0.2: voyages
+const player = new VoyagePlayer(viewer);
+const playerBar = new PlayerBar(player);
+void playerBar;
+inspector.player = player;
+inspector.highlightBuildings = (ids) => {
+  if (!ids) {
+    if (store.voyage && store.voyageStep >= 0) viewer.highlightOverride = { buildings: new Set(store.voyage.buildingIds), roads: new Set(store.voyage.roadIds), current: store.voyage.steps[store.voyageStep]?.buildingId };
+    else viewer.highlightOverride = null;
+  } else {
+    const set = new Set(ids);
+    const roads = new Set(store.world?.roads.filter((r) => set.has(r.from) && set.has(r.to)).map((r) => r.id) ?? []);
+    viewer.highlightOverride = { buildings: set, roads };
+  }
+  viewer.refreshHighlight();
+};
+function selectVoyage(id: string, field?: string) {
+  const v = store.voyageById(id);
+  if (!v) return;
+  if (store.inside) actions.exit();
+  player.stop();
+  store.setVoyage(v);
+  store.select(undefined);
+  if (field) {
+    store.fieldFocus = field;
+    const f = v.fields.find((x) => x.name === field);
+    inspector.highlightBuildings(f ? f.buildingIds : null);
+    store.emit('voyage');
+  }
+  actions.focusBuilding(v.origin.buildingId);
+}
+navigator.onVoyage = (id) => selectVoyage(id);
+const minimap = new MiniMap(viewer);
+const layersPanel = new LayersPanel();
+void layersPanel;
+const ask = new AskTheWorld({
+  select: (sel) => store.select(sel),
+  focusBuilding: actions.focusBuilding,
+  focusRoad: actions.focusRoad,
+  enter: actions.enter,
+  focusInterior: actions.focusInterior,
+  selectVoyage,
+  jumpToStep: (i) => { if (store.voyage) { if (store.voyageStep < 0) player.start(store.voyage); player.jumpTo(i); } },
+  highlightBuildings: (ids) => inspector.highlightBuildings(ids),
+});
+void ask;
+viewer.onFrame = (now, dt) => { player.update(now, dt); minimap.update(); };
+store.on('world', () => viewer.applyLayers());
+search.onVoyage = (id, field) => selectVoyage(id, field);
+store.on('selection', () => {
+  // selecting something else while a voyage is merely selected (not playing) deselects the voyage
+  if (store.voyage && store.voyageStep < 0 && store.selection && store.selection.kind !== 'voyage') store.setVoyage(undefined);
+});
 
 // ------------------------------------------------------------ mode toggle & shortcuts
 const modeToggle = document.getElementById('mode-toggle')!;
@@ -57,7 +113,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Backspace') { if (store.inside) actions.exit(); }
   if (e.key === 'Enter' && store.selection?.kind === 'building') actions.enter(store.selection.id, 0);
   if (e.key === 'Home' || e.key === 'h' || e.key === 'H') { if (!store.inside) viewer.overview(); }
-  if (e.key === 'Escape' && store.mode === 'god' && document.getElementById('modal')!.classList.contains('hidden')) store.select(undefined);
+  if (e.key === 'Escape' && store.mode === 'god' && document.getElementById('modal')!.classList.contains('hidden')) { if (store.voyage && store.voyageStep >= 0) { player.stop(); store.setVoyage(undefined); } else store.select(undefined); }
 });
 
 // ------------------------------------------------------------ world loading

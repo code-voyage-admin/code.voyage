@@ -3,7 +3,7 @@
  * Deliberately conservative: it only records what it can see literally in the text.
  */
 import { countLines } from './fs.js';
-import { emptyFacts, looksLikeSql, tablesFromSql, type FileFacts, type FunctionFact } from './facts.js';
+import { emptyFacts, isFieldName, looksLikeSql, tablesFromSql, type FileFacts, type FunctionFact } from './facts.js';
 
 const LANG_BY_EXT: Record<string, string> = {
   '.py': 'py', '.go': 'go', '.java': 'java', '.kt': 'kotlin', '.rb': 'ruby', '.php': 'php', '.cs': 'csharp', '.rs': 'rust', '.scala': 'scala',
@@ -260,6 +260,18 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
     if (/\b(requests|httpx|aiohttp|urllib3|net\/http|resty|RestTemplate|WebClient|OkHttp|HttpClient|Faraday|Guzzle|reqwest)\b/.test(l) && /import|using|require|use\s/.test(l)) facts.capabilities.add('http-client');
     if (/\b(fastapi|flask|django|starlette|sanic|tornado|gin|echo|fiber|chi|mux|spring|springframework\.web|javalin|ktor|sinatra|rails|laravel|actix|axum|rocket|warp)\b/i.test(l) && /import|using|require|use\s/.test(l)) facts.capabilities.add('http-server');
 
+    // ---- data-flow facts (best effort): x.field = ..., dict/struct keys, x.field reads
+    if (currentFn) {
+      const cur = facts.functions.find((f) => f.name === currentFn) ?? currentClass?.methods.find((f) => f.name === currentFn);
+      if (cur) {
+        for (const wm of l.matchAll(/\b(?:self|this|[a-z_][A-Za-z0-9_]*)\.([a-z_][A-Za-z0-9_]*)\s*(?:=[^=]|\+=|-=)/g)) if (isFieldName(wm[1])) (cur.writes ??= []).includes(wm[1]) || cur.writes!.push(wm[1]);
+        for (const km of l.matchAll(/["']([a-z_][A-Za-z0-9_]{1,40})["']\s*:/g)) if (isFieldName(km[1])) (cur.writes ??= []).includes(km[1]) || cur.writes!.push(km[1]);
+        for (const km of l.matchAll(/\b([a-z_][A-Za-z0-9_]{1,40})\s*=\s*[^=]/g)) if (lang === 'py' && isFieldName(km[1]) && /\(\s*$|,\s*$/.test(l.slice(0, km.index)) ) (cur.writes ??= []).includes(km[1]) || cur.writes!.push(km[1]);
+        for (const km of l.matchAll(/\b([A-Z][a-z]+[A-Za-z0-9]*)\s*[:=]\s*/g)) if (lang === 'go' && isFieldName(km[1].charAt(0).toLowerCase() + km[1].slice(1))) (cur.writes ??= []).includes(km[1]) || cur.writes!.push(km[1]);
+        for (const rm of l.matchAll(/\.([a-z_][A-Za-z0-9_]*)\b(?!\s*\()/g)) if (isFieldName(rm[1])) (cur.reads ??= []).includes(rm[1]) || cur.reads!.push(rm[1]);
+        for (const om of l.matchAll(/\b([A-Z][a-z]+[A-Za-z0-9]*)\s*\(/g)) if (!/^(Column|String|Integer|Exception|Error|Optional|List|Dict|Field|Depends|Query|Body|Path|Header|APIRouter|FastAPI|Flask|Blueprint|Session|Base|Bool|Float|Int|Print|Println|Sprintf|Errorf|New)$/.test(om[1])) (cur.objects ??= []).includes(om[1]) || cur.objects!.push(om[1]);
+      }
+    }
     // ---- internal calls (best effort)
     if (currentFn) {
       for (const cm of l.matchAll(/\b(?:self\.|this\.)?([a-z_][A-Za-z0-9_]{2,})\s*\(/g)) {

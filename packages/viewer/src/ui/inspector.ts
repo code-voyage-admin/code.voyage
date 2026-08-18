@@ -1,6 +1,8 @@
 import { store, type Selection } from '../state';
 import type { Building, Road } from '../types';
 import { showSource, showDoc } from './overlays';
+import { renderVoyagePanel, handleVoyageAction, confBadge } from './voyage-panel';
+import type { VoyagePlayer } from '../scene/voyage-player';
 
 export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const KIND_LABEL: Record<string, string> = { backend: 'Backend Service', engine: 'Processing Engine', worker: 'Worker', frontend: 'Frontend / App', gateway: 'API Gateway', library: 'Shared Library', database: 'Storage Facility (Database)', broker: 'Message Broker (Station)', external: 'External Service (Outside World)' };
@@ -20,14 +22,19 @@ export interface InspectorActions {
 
 export class Inspector {
   private body = document.getElementById('inspector-body')!;
+  player?: VoyagePlayer;
+  highlightBuildings: (ids: string[] | null) => void = () => {};
   constructor(private actions: InspectorActions) {
     store.on('selection', () => this.render());
     store.on('world', () => this.render());
     store.on('inside', () => this.render());
+    store.on('voyage', () => this.render());
     this.body.addEventListener('click', (e) => this.onClick(e));
   }
 
   private onClick(e: MouseEvent) {
+    const vel = (e.target as HTMLElement).closest('[data-vact]') as HTMLElement | null;
+    if (vel && this.player && handleVoyageAction(vel, this.player, { back: () => this.actions.select(undefined as any), focusBuilding: (id) => this.actions.focusBuilding(id), highlightBuildings: (ids) => this.highlightBuildings(ids) })) return;
     const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
     if (!el) return;
     const act = el.dataset.act!;
@@ -51,6 +58,16 @@ export class Inspector {
       case 'exit':
         this.actions.exit();
         break;
+      case 'voyage': {
+        const v = store.voyageById(id);
+        if (v) {
+          this.player?.stop();
+          store.setVoyage(v);
+          store.select(undefined);
+          this.actions.focusBuilding(v.origin.buildingId);
+        }
+        break;
+      }
       case 'source':
         showSource(el.dataset.file!, Number(el.dataset.from || 0) || undefined, Number(el.dataset.to || 0) || undefined);
         break;
@@ -74,6 +91,10 @@ export class Inspector {
     const sel = store.selection;
     if (!store.world) {
       this.body.innerHTML = '<div class="muted">Start a voyage from a repository to generate a world.</div>';
+      return;
+    }
+    if (store.voyage && (!sel || sel.kind === 'voyage')) {
+      this.body.innerHTML = renderVoyagePanel();
       return;
     }
     if (!sel) {
@@ -112,6 +133,7 @@ export class Inspector {
       <div class="stats"><div class="stat"><b>${w.stats.districts}</b><span>districts</span></div><div class="stat"><b>${w.stats.buildings}</b><span>buildings</span></div><div class="stat"><b>${w.stats.roads}</b><span>routes</span></div></div>
       <div class="section"><h4>Districts</h4><div class="list">${w.districts.map((d) => `<div class="item" data-act="district" data-id="${d.id}"><span class="district-dot" style="background:${d.color};width:8px;height:8px;border-radius:2px;display:inline-block"></span><span class="t">${esc(d.name)}</span><span class="r">${d.buildingIds.length}</span></div>`).join('')}</div></div>
       ${isolated.length ? `<div class="section"><h4>🏝 Lonely islands <span class="n">${isolated.length}</span></h4><div class="list">${isolated.map((b) => `<div class="item" data-act="building" data-id="${b.id}"><span class="t">🏝 ${esc(b.name)}</span><span class="r">no routes</span></div>`).join('')}</div></div>` : ''}
+      ${w.voyages.some((v) => v.suggested) ? `<div class="section"><h4>⛵ Suggested voyages <span class="n">${w.voyages.filter((v) => v.suggested).length}</span></h4><div class="list">${w.voyages.filter((v) => v.suggested).map((v) => `<div class="voyage-item" data-act="voyage" data-id="${v.id}"><span class="ico">${v.icon}</span><span class="nm">${esc(v.name)}</span><span class="st">${v.stats.stops} stops ${confBadge(v.confidenceLabel)}</span></div>`).join('')}</div></div>` : ''}
       <div class="section"><h4>How to explore</h4><div class="muted">Click a building, route or district to read about it. Double-click a building (or press ENTER) to visit it. Switch to EXPLORE to walk the streets. Use the search bar to jump to any endpoint, table, class or function.</div></div>`;
   }
 
@@ -133,6 +155,7 @@ export class Inspector {
       ${b.kind === 'database' ? `<div class="stats"><div class="stat"><b>${b.halls.length}</b><span>tables</span></div><div class="stat"><b>${s.dependents}</b><span>clients</span></div><div class="stat"><b>${b.halls.reduce((a, h) => a + h.columns.length, 0)}</b><span>columns</span></div></div>` : b.kind === 'broker' ? `<div class="stats"><div class="stat"><b>${b.topics.length}</b><span>topics</span></div><div class="stat"><b>${s.dependents}</b><span>connected</span></div><div class="stat"><b>${b.topics.reduce((a, t) => a + t.consumers.length, 0)}</b><span>consumers</span></div></div>` : `<div class="stats"><div class="stat"><b>${s.endpoints}</b><span>endpoints</span></div><div class="stat"><b>${s.objects}</b><span>objects</span></div><div class="stat"><b>${s.dependencies}</b><span>dependencies</span></div><div class="stat"><b>${s.tables}</b><span>tables</span></div><div class="stat"><b>${s.documents}</b><span>blueprints</span></div><div class="stat"><b>${s.functions}</b><span>functions</span></div></div>`}
       <div class="actions">${store.inside?.id === b.id ? `<button data-act="exit">⇧ LEAVE BUILDING</button>` : b.kind !== 'external' ? `<button class="primary" data-act="enter" data-id="${b.id}">VISIT BUILDING →</button>` : ''}<button data-act="building" data-id="${b.id}">◎ Fly here</button></div>
       ${b.status === 'isolated' ? `<div class="section"><h4>🏝 Lonely island</h4><div class="muted">No route leads to or from this building — no incoming or outgoing dependencies were detected in code, configuration or compose files. Possibly a dead module or a missing integration.</div></div>` : ''}
+      ${(() => { const vs = store.world!.voyages.filter((v) => v.origin.buildingId === b.id); return vs.length ? `<div class="section"><h4>⛵ Voyages departing here <span class="n">${vs.length}</span></h4><div class="list">${vs.slice(0, 8).map((v) => `<div class="voyage-item" data-act="voyage" data-id="${v.id}"><span class="ico">${v.icon}</span><span class="nm">${esc(v.name)}</span><span class="st">${v.stats.stops} stops</span></div>`).join('')}</div></div>` : ''; })()}
       ${b.doors.length ? `<div class="section"><h4>Doors · Endpoints <span class="n">${b.doors.length}</span></h4><div class="list">${b.doors.map((d) => `<div class="item" data-act="sel" data-kind="door" data-id="${d.id}" data-bid="${b.id}"><span class="m ${esc(d.method)}">${esc(d.method)}</span><span class="t mono">${esc(d.path)}</span></div>`).join('')}</div></div>` : ''}
       ${roadsOut.length ? `<div class="section"><h4>Dependencies · Outgoing routes <span class="n">${roadsOut.length}</span></h4><div class="list">${roadsOut.map((r) => roadItem(r, 'out')).join('')}</div></div>` : ''}
       ${roadsIn.length ? `<div class="section"><h4>Dependents · Incoming routes <span class="n">${roadsIn.length}</span></h4><div class="list">${roadsIn.map((r) => roadItem(r, 'in')).join('')}</div></div>` : ''}
@@ -197,6 +220,7 @@ export class Inspector {
     return `${this.crumbs(b, ['Doors'])}<div class="insp-title"><span class="m ${esc(door.method)}">${esc(door.method)}</span> <span class="mono">${esc(door.path)}</span></div><div class="insp-sub">Door · API endpoint · ${esc(door.protocol)}</div>
       ${m.summary ? `<p class="excerpt">${esc(m.summary)}</p>` : ''}
       <div class="kv">${m.input ? `<div class="k">Input</div><div class="v mono">${esc(m.input)}</div>` : ''}${m.output ? `<div class="k">Output</div><div class="v mono">${esc(m.output)}</div>` : ''}${m.auth ? `<div class="k">Auth</div><div class="v">${esc(m.auth)}</div>` : ''}${m.handler ? `<div class="k">Handler</div><div class="v mono">${esc(m.handler)}</div>` : ''}${m.spec ? `<div class="k">Spec</div><div class="v"><a data-act="doc" data-file="${esc(m.spec)}" style="cursor:pointer;color:var(--accent)" class="mono">${esc(m.spec)}</a></div>` : ''}${node?.source ? `<div class="k">Source</div><div class="v"><a data-act="source" data-file="${esc(node.source.file)}" data-from="${node.source.line ?? ''}" data-to="${node.source.line ?? ''}" style="cursor:pointer;color:var(--accent)" class="mono">${esc(node.source.file)}:${node.source.line ?? ''}</a></div>` : ''}</div>
+      ${(() => { const v = store.world!.voyages.find((x) => x.origin.nodeId === door.nodeId); return v ? `<div class="actions"><button class="primary" data-act="voyage" data-id="${v.id}">⛵ Follow the flow · ${esc(v.name)}</button></div>` : ''; })()}
       ${handler ? `<div class="section"><h4>Machine behind the door</h4><div class="item" data-act="sel" data-kind="machine" data-id="m:${handler.id}"><span>⚙</span><span class="t">${esc(handler.displayName)}</span></div></div>` : ''}
       ${roadsIn.length ? `<div class="section"><h4>Who calls this door</h4><div class="list">${roadsIn.map((r) => `<div class="item" data-act="road" data-id="${r.id}"><span class="t">← ${esc(store.building(r.from)?.name)}</span></div>`).join('')}</div></div>` : ''}`;
   }

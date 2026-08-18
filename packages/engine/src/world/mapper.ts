@@ -4,6 +4,7 @@
  */
 import type { GraphEdge, GraphNode, KnowledgeGraph, Protocol, ServiceKind } from '../graph/types.js';
 import type { Building, District, Floor, Hall, Road, RoadType, Room, World, Vec2 } from './types.js';
+import { buildVoyages } from '../voyage/voyage-builder.js';
 
 const DISTRICT_COLORS = ['#4f8cff', '#ff9f43', '#2ecc71', '#a55eea', '#f368e0', '#00cec9', '#fdcb6e', '#e17055', '#74b9ff', '#55efc4', '#b2bec3', '#ffeaa7'];
 
@@ -239,7 +240,7 @@ export function mapWorld(graph: KnowledgeGraph): World {
     maxZ: Math.max(30, ...zs) + 30,
   };
 
-  return {
+  const world: World = {
     version: '0.1',
     name: graph.system.name,
     generatedAt: new Date().toISOString(),
@@ -247,6 +248,7 @@ export function mapWorld(graph: KnowledgeGraph): World {
     districts,
     buildings,
     roads,
+    voyages: [],
     stats: {
       districts: districts.length,
       buildings: buildings.length,
@@ -255,6 +257,8 @@ export function mapWorld(graph: KnowledgeGraph): World {
       externals: buildings.filter((b) => b.kind === 'external').length,
     },
   };
+  world.voyages = buildVoyages(graph, world);
+  return world;
 }
 
 function roadLabel(type: RoadType, e: GraphEdge): string {

@@ -88,6 +88,11 @@ function printSummary(world: ReturnType<typeof mapWorld>, graph: Awaited<ReturnT
   for (const r of world.roads) {
     console.log(`   ${icons[r.type]}  ${b(r.from).name} → ${b(r.to).name}  [${r.label}]  (${(r.meta.calls as any[]).length} link${(r.meta.calls as any[]).length > 1 ? 's' : ''}, ${Math.round(r.confidence * 100)}%)`);
   }
+  if (world.voyages.length) {
+    console.log('\n⛵  Voyages');
+    for (const v of world.voyages.filter((v) => v.suggested)) console.log(`   ${v.icon} ${v.name.padEnd(34)} ${String(v.stats.stops).padStart(2)} stops · ${v.stats.services} buildings · ${v.stats.dbWrites} writes · ${v.confidenceLabel} ${Math.round(v.confidence * 100)}%`);
+    if (world.voyages.length > world.voyages.filter((v) => v.suggested).length) console.log(`   … +${world.voyages.length - world.voyages.filter((v) => v.suggested).length} more`);
+  }
   if (graph.warnings.length) console.log(`\n⚠  ${graph.warnings.length} note(s): ${graph.warnings.slice(0, 5).join(' | ')}`);
 }
 

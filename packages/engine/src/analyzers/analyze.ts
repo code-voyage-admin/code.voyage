@@ -395,8 +395,16 @@ function applyMounts(sctx: ServiceCtx, root: string) {
       if (!target) continue;
       for (const ep of target.endpoints) {
         if ((ep as any)._mounted) continue;
+        const oldPath = ep.path;
         ep.path = ('/' + [m.prefix, ep.path].join('/')).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
         (ep as any)._mounted = true;
+        if (ep.handler === `handler ${ep.method} ${oldPath}`) {
+          const fn = target.functions.find((f) => f.name === ep.handler);
+          const oldName = ep.handler;
+          ep.handler = `handler ${ep.method} ${ep.path}`;
+          if (fn) fn.name = ep.handler;
+          for (const c of target.calls) if (c.caller === oldName) c.caller = ep.handler;
+        }
       }
     }
   }
@@ -425,7 +433,7 @@ function buildStructure(g: GraphBuilder, s: ServiceCtx, srcRoot: string) {
         roomIds.add(roomId);
         g.addNode({ id: roomId, kind: 'class', name: c.name, displayName: c.name, path: ff.file, source: { file: ff.file, line: c.line, endLine: c.endLine }, meta: { decorators: c.decorators, extends: c.extends, methods: c.methods.length, roomType: 'class' } });
         g.contains(mod.id, roomId);
-        for (const m of c.methods) addFunction(g, s, roomId, `${c.name}.${m.name}`, m.name, ff.file, m.line, m.endLine, m.params);
+        for (const m of c.methods) addFunction(g, s, roomId, `${c.name}.${m.name}`, m.name, ff.file, m.line, m.endLine, m.params, m);
       }
       // top-level functions (and inline endpoint handlers) -> room per file
       const inlineHandlers = ff.endpoints.filter((ep) => !ep.handler || !/^[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*$/.test(ep.handler) || !ff.classes.some((c) => ep.handler!.startsWith(c.name + '.')));
@@ -433,7 +441,7 @@ function buildStructure(g: GraphBuilder, s: ServiceCtx, srcRoot: string) {
         const fileRoom = `file:${s.cand.id}:${slug(ff.file)}`;
         g.addNode({ id: fileRoom, kind: 'class', name: path.basename(ff.file), displayName: path.basename(ff.file), path: ff.file, source: { file: ff.file, line: 1, endLine: ff.loc }, meta: { roomType: 'file', functions: ff.functions.length, loc: ff.loc } });
         g.contains(mod.id, fileRoom);
-        for (const f of ff.functions) addFunction(g, s, fileRoom, f.name, f.name, ff.file, f.line, f.endLine, f.params);
+        for (const f of ff.functions) addFunction(g, s, fileRoom, f.name, f.name, ff.file, f.line, f.endLine, f.params, f);
         for (const ep of inlineHandlers) {
           if (ff.classes.length && ep.handler) continue; // Nest-style: method already a machine
           const name = `${ep.method} ${ep.path}`;
@@ -474,9 +482,9 @@ function buildStructure(g: GraphBuilder, s: ServiceCtx, srcRoot: string) {
   }
 }
 
-function addFunction(g: GraphBuilder, s: ServiceCtx, roomId: string, qualified: string, name: string, file: string, line: number, endLine: number, params?: string[]) {
+function addFunction(g: GraphBuilder, s: ServiceCtx, roomId: string, qualified: string, name: string, file: string, line: number, endLine: number, params?: string[], flow?: { paramTypes?: string[]; returnType?: string; writes?: string[]; writeValues?: Record<string, string>; reads?: string[]; objects?: string[] }) {
   const id = `fn:${s.cand.id}:${slug(file)}:${slug(qualified)}:${line}`;
-  g.addNode({ id, kind: 'function', name, displayName: `${name}()`, path: file, source: { file, line, endLine }, meta: { qualified, params } });
+  g.addNode({ id, kind: 'function', name, displayName: name.startsWith('handler ') ? name : `${name}()`, path: file, source: { file, line, endLine }, meta: { qualified, params, ...(flow ?? {}) } });
   g.contains(roomId, id);
   const arr = s.functionIds.get(name) ?? [];
   arr.push(id);
