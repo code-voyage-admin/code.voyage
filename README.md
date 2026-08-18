@@ -17,7 +17,8 @@ Git repository ─▶ Code Analyzer ─▶ Software Knowledge Graph ─▶ World
 ```bash
 pnpm install
 pnpm build            # builds the engine (tsc) and the viewer (vite)
-pnpm demo             # analyzes examples/sample-world and serves the world on http://localhost:4173
+pnpm demo             # explores Code.Voyage itself (this repository) on http://localhost:4173
+pnpm demo:sample      # the synthetic fintech sample world (examples/sample-world)
 ```
 
 Then open **http://localhost:4173** — you'll see the voyage begin (loading sequence), the reveal, and the banner *YOUR WORLD IS READY — GO EXPLORE IT*.
@@ -33,7 +34,7 @@ or click **⛵ START VOYAGE** in the UI and paste a local path. The world is als
 Development (hot reload for the viewer, proxying `/api` to the engine on :4173):
 
 ```bash
-pnpm dev:engine examples/sample-world # terminal 1 — engine + API (tsx, hot reload)
+pnpm dev:engine .                    # terminal 1 — engine + API (tsx, hot reload)
 pnpm dev                              # terminal 2 — Vite dev server on http://localhost:5173
 ```
 
