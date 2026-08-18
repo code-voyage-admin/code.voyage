@@ -4,7 +4,7 @@
     {
       "name": "voyage-engine",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@code-voyage/engine", "exec", "tsx", "src/cli.ts", "serve", "../../examples/sample-world", "--port", "4173"],
+      "runtimeArgs": ["--filter", "@code-voyage/engine", "exec", "tsx", "src/cli.ts", "serve", "../..", "--port", "4173"],
       "port": 4173
     }
   ]

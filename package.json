@@ -8,10 +8,11 @@
     "dev": "pnpm --filter @code-voyage/viewer dev",
     "analyze": "node packages/engine/dist/cli.js analyze",
     "serve": "node packages/engine/dist/cli.js serve",
-    "demo": "node packages/engine/dist/cli.js serve examples/sample-world --open",
+    "demo": "node packages/engine/dist/cli.js serve . --open",
     "test": "pnpm --filter @code-voyage/engine test",
     "dev:engine": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts serve",
-    "predemo": "pnpm build"
+    "predemo": "pnpm build",
+    "demo:sample": "node packages/engine/dist/cli.js serve examples/sample-world --open"
   },
   "packageManager": "pnpm@10.33.0",
   "pnpm": {
