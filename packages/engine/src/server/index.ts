@@ -91,6 +91,17 @@ export async function startServer(opts: ServerOptions = {}): Promise<http.Server
     }
   };
 
+  interface Traveller { id: string; name: string; avatar: string; x: number; y: number; z: number; voyage?: string; inside?: string; ts: number }
+  const presence = new Map<string, Traveller>();
+  const presenceClients = new Set<http.ServerResponse>();
+  const broadcastPresence = () => {
+    const now = Date.now();
+    for (const [id, t] of presence) if (now - t.ts > 15000) presence.delete(id);
+    const payload = `event: presence\ndata: ${JSON.stringify([...presence.values()])}\n\n`;
+    for (const c of presenceClients) c.write(payload);
+  };
+  setInterval(broadcastPresence, 5000).unref();
+
   const json = (res: http.ServerResponse, code: number, body: unknown) => {
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -126,6 +137,26 @@ export async function startServer(opts: ServerOptions = {}): Promise<http.Server
           send('error', { message: (e as Error).message, stack: (e as Error).stack });
         }
         return res.end();
+      }
+      // ---- presence: lightweight multiplayer (everyone connected to this engine sees each other)
+      if (p === '/api/presence' && req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        try {
+          const j = JSON.parse(body);
+          if (typeof j.id === 'string' && j.id.length < 40) {
+            presence.set(j.id, { id: j.id, name: String(j.name ?? 'Traveller').slice(0, 24), avatar: String(j.avatar ?? '🧭').slice(0, 4), x: Number(j.x) || 0, y: Number(j.y) || 0, z: Number(j.z) || 0, voyage: j.voyage ? String(j.voyage).slice(0, 80) : undefined, inside: j.inside ? String(j.inside).slice(0, 80) : undefined, ts: Date.now() });
+            broadcastPresence();
+          }
+        } catch { /* ignore */ }
+        return json(res, 200, { ok: true, travellers: presence.size });
+      }
+      if (p === '/api/presence/stream') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        presenceClients.add(res);
+        res.write(`event: presence\ndata: ${JSON.stringify([...presence.values()])}\n\n`);
+        req.on('close', () => presenceClients.delete(res));
+        return;
       }
       if (p === '/api/ask' && req.method === 'POST') {
         if (!state.graph || !state.world) return json(res, 404, { error: 'no world loaded' });

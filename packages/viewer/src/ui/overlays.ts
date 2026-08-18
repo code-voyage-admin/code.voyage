@@ -24,6 +24,7 @@ function openModal(title: string, html: string) {
 }
 
 export async function showSource(file: string, from?: number, to?: number) {
+  document.dispatchEvent(new CustomEvent('voyage:code'));
   openModal(`${file}${from ? `:${from}` : ''}`, '<div class="muted" style="padding:20px">Loading…</div>');
   try {
     const src = await getSource(file, from, to, from ? 8 : 0);
@@ -42,6 +43,7 @@ export async function showSource(file: string, from?: number, to?: number) {
 }
 
 export async function showDoc(file: string) {
+  document.dispatchEvent(new CustomEvent('voyage:blueprint'));
   if (/\.pdf$/i.test(file)) {
     window.open(`/api/doc?file=${encodeURIComponent(file)}`, '_blank');
     return;

@@ -65,6 +65,7 @@ function getWindowTex(color: number) {
 
 export function baseColorFor(b: Building): number {
   if (b.status in STATUS_COLORS) return STATUS_COLORS[b.status];
+  if (b.style?.color) { try { return new THREE.Color(b.style.color).getHex(); } catch { /* ignore */ } }
   return KIND_COLORS[b.kind] ?? 0x9aa5b1;
 }
 
@@ -185,6 +186,12 @@ export function buildBuilding(b: Building): THREE.Group {
       const base = add(new THREE.Mesh(box(w + 0.8, 0.3, d + 0.8), mat(0x50575f)));
       base.position.y = 0.15;
     }
+  }
+  if (b.style?.sign) {
+    // custom rooftop sign
+    const sign = new THREE.Mesh(box(Math.min(w, 8), 0.9, 0.2), new THREE.MeshStandardMaterial({ color: 0x1b2130, emissive: new THREE.Color(b.style.color ?? '#6ea8ff'), emissiveIntensity: 0.6 }));
+    sign.position.set(0, h + 1.2, 0);
+    g.add(sign);
   }
   if (b.status === 'isolated') {
     // warning post

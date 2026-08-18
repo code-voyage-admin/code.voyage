@@ -19,6 +19,8 @@ export interface VoyageConfig {
       description?: string;
       status?: string;
       docs?: DocLink[];
+      /** V0.2 building customization */
+      style?: { color?: string; emoji?: string; height?: number; roof?: 'flat' | 'pitched' | 'dome' | 'sawtooth'; sign?: string };
     }
   >;
   docs?: DocLink[];

@@ -67,6 +67,7 @@ export class AskTheWorld {
 
   async ask(q: string) {
     if (!store.world || !q.trim()) return;
+    document.dispatchEvent(new CustomEvent('voyage:ask'));
     this.answerEl.classList.remove('muted');
     this.answerEl.innerHTML = '<span class="muted">Thinking…</span>';
     let a = this.rules(q);

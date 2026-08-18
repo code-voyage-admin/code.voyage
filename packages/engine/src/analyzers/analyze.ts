@@ -239,6 +239,7 @@ export async function analyzeRepository(root: string, opts: AnalyzeOptions = {})
       usesDb: sctx.capabilities.has('db') || sctx.tables.length > 0,
     });
     if (svcConf?.status) node.status = svcConf.status as GraphNode['status'];
+    if (svcConf?.style) node.meta.style = svcConf.style;
     node.meta.loc = sctx.files.reduce((a, f) => a + f.loc, 0);
     node.meta.files = sctx.files.length;
     node.meta.capabilities = [...sctx.capabilities];
