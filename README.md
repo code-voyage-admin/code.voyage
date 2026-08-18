@@ -105,7 +105,7 @@ voyage summary <repo>                                    text summary only (dist
 Static analysis cannot know everything. This file adds what humans know:
 
 ```yaml
-name: Sample
+name: Nebula Books
 domains:                       # domain -> service globs (overrides keyword classification)
   Orders: [order-service, old-coupon-service]
 services:
