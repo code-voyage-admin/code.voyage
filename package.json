@@ -2,14 +2,29 @@
   "name": "code-voyage",
   "version": "0.1.0",
   "private": true,
-  "description": "Code.Voyage — turn a software repository into an explorable Minecraft-like 3D world.",
+  "description": "Code.Voyage \u2014 turn a software repository into an explorable Minecraft-like 3D world.",
   "scripts": {
     "build": "pnpm -r build",
     "dev": "pnpm --filter @code-voyage/viewer dev",
-    "analyze": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts analyze",
-    "serve": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts serve",
-    "demo": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts serve ../../examples/sample-world",
-    "test": "pnpm --filter @code-voyage/engine test"
+    "analyze": "node packages/engine/dist/cli.js analyze",
+    "serve": "node packages/engine/dist/cli.js serve",
+    "demo": "node packages/engine/dist/cli.js serve examples/sample-world --open",
+    "test": "pnpm --filter @code-voyage/engine test",
+    "dev:engine": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts serve",
+    "predemo": "pnpm build"
   },
-  "packageManager": "pnpm@10.33.0"
+  "packageManager": "pnpm@10.33.0",
+  "pnpm": {
+    "supportedArchitectures": {
+      "os": [
+        "darwin",
+        "linux",
+        "win32"
+      ],
+      "cpu": [
+        "arm64",
+        "x64"
+      ]
+    }
+  }
 }
