@@ -134,7 +134,7 @@ export interface Road {
 }
 
 export interface World {
-  version: '0.1';
+  version: '0.2';
   name: string;
   generatedAt: string;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };

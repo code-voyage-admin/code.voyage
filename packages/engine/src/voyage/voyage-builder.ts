@@ -27,6 +27,10 @@ interface FnEvent {
   line: number;
   kind: 'call' | 'http' | 'produce' | 'db' | 'external';
   edge: GraphEdge;
+  /** per-access operation for db events (read | write | unknown) when known for this function */
+  op?: string;
+  /** concrete code location of the access (db events) */
+  source?: { file: string; line?: number };
 }
 
 class Ctx {
@@ -108,13 +112,13 @@ class Ctx {
         } else if (to.kind === 'external') this.addEvent(fn.node.id, { line: src.line ?? 0, kind: 'external', edge: e });
         else if (to.kind === 'service' && e.protocol !== 'INTERNAL' && e.protocol !== 'DB') this.addEvent(fn.node.id, { line: src.line ?? 0, kind: 'http', edge: e });
       } else if (e.kind === 'READS_WRITES') {
-        const sources = (e.meta.sources as { file: string; line: number }[] | undefined) ?? [];
+        const sources = (e.meta.sources as { file: string; line: number; fnId?: string; op?: string }[] | undefined) ?? [];
         const seen = new Set<string>();
         for (const s of sources) {
-          const fn = this.locate(s.file, s.line);
+          const fn = s.fnId ? this.fnInfo.get(s.fnId) : this.locate(s.file, s.line);
           if (!fn || seen.has(fn.node.id)) continue;
           seen.add(fn.node.id);
-          this.addEvent(fn.node.id, { line: s.line, kind: 'db', edge: e });
+          this.addEvent(fn.node.id, { line: s.line, kind: 'db', edge: e, op: s.op, source: { file: s.file, line: s.line } });
         }
       }
     }
@@ -185,8 +189,8 @@ export function nameForEndpoint(method: string, path: string, operationId?: stri
   const endsWithParam = /^[:{<]/.test(segs[segs.length - 1] ?? '');
   let verb = VERB[method] ?? humanize(method);
   if (method === 'GET') verb = endsWithParam || params.length ? 'Get' : 'List';
-  // POST /payments/{id}/capture -> Capture Payment
-  if (method === 'POST' && prev && params.length && !endsWithParam) return `${humanize(last)} ${humanize(singular(prev))}`;
+  // POST /payments/{id}/capture -> Capture Payment; but POST /owners/{id}/pets/{petId}/visits -> Add Visit (plural noun = sub-resource)
+  if (method === 'POST' && prev && params.length && !endsWithParam) return /s$/.test(last) && !/ss$/.test(last) ? `Add ${humanize(singular(last))}` : `${humanize(last)} ${humanize(singular(prev))}`;
   const noun = method === 'GET' && !endsWithParam && !params.length ? humanize(last) : humanize(singular(last));
   if (/^(health|ping|status|ready|live)$/i.test(last)) return `Health check`;
   return `${verb} ${noun}`;
@@ -288,14 +292,29 @@ class VoyageState {
     if (buildingId && !f.buildingIds.includes(buildingId)) f.buildingIds.push(buildingId);
     return f;
   }
+  /** fields the persistence layer assigns (@GeneratedValue…): never input, created when stored */
+  generated = new Set<string>();
+  /** field -> storage column when they differ (@Column(name = "visit_date")) */
+  fieldColumn = new Map<string, string>();
   addObject(name: string, step: number, fields: string[] = []) {
     if (!name || /^(any|unknown|void|string|number|boolean|object)$/i.test(name)) return;
     const node = [...this.ctx.nodes.values()].find((n) => n.kind === 'object' && n.name === name);
     const existing = this.objects.get(name);
     const schemaFields = (node?.meta.fields as string[] | undefined) ?? [];
+    for (const gf of (node?.meta.generated as string[] | undefined) ?? []) this.generated.add(snake(gf));
+    for (const [f, c] of Object.entries((node?.meta.columns as Record<string, string> | undefined) ?? {})) this.fieldColumn.set(snake(f), c.toLowerCase());
     if (!existing) this.objects.set(name, { name, nodeId: node?.id, fields: [...new Set([...schemaFields, ...fields])], firstStep: step });
     else for (const f of fields) if (!existing.fields.includes(f)) existing.fields.push(f);
     return this.objects.get(name);
+  }
+  /** the fields of an object a caller can actually supply (generated ones excluded) */
+  inputFields(name: string): string[] {
+    return (this.objects.get(name)?.fields ?? []).filter((f) => !this.generated.has(snake(f)));
+  }
+  columnFor(field: string, cols: string[]): string | undefined {
+    const mapped = this.fieldColumn.get(snake(field));
+    if (mapped) return cols.find((c) => c.toLowerCase() === mapped) ?? mapped;
+    return cols.find((c) => fieldMatchesColumn(field, c));
   }
   pushStep(s: Omit<VoyageStep, 'index' | 'confidenceLabel'>): VoyageStep {
     const step: VoyageStep = { ...s, index: this.steps.length, confidenceLabel: confidenceLabel(s.confidence) };
@@ -345,7 +364,7 @@ function visitFunction(st: VoyageState, fnId: string, parent: number | null, tra
   for (const t of meta.paramTypes ?? []) for (const f of fieldsFromTypeLiteral(t)) if (!st.hasField(f)) { st.addField(f, 'input', stepIdx, 'input', inputObj ?? '', undefined, undefined, b.id); }
   if (inputObj) {
     const o = st.addObject(inputObj, stepIdx);
-    for (const f of o?.fields ?? []) if (!st.hasField(f)) st.addField(f, 'input', stepIdx, 'input', inputObj, undefined, undefined, b.id);
+    for (const f of o ? st.inputFields(o.name) : []) if (!st.hasField(f)) st.addField(f, 'input', stepIdx, 'input', inputObj, undefined, undefined, b.id);
   }
   for (const r of meta.reads ?? []) {
     if (st.hasField(r)) {
@@ -355,9 +374,15 @@ function visitFunction(st: VoyageState, fnId: string, parent: number | null, tra
   }
   const carried: string[] = [];
   for (const w of meta.writes ?? []) {
-    const val = meta.writeValues?.[w];
+    const rawVal = meta.writeValues?.[w];
+    const fromParam = rawVal?.startsWith('@param:') ? rawVal.slice(7) : undefined;
+    const val = fromParam ? undefined : rawVal;
     if (st.hasField(w)) {
-      if (val !== undefined) {
+      if (fromParam) {
+        // overwritten from a handler parameter (path variable / query): visit.setPetId(petId)
+        st.addField(w, 'input', stepIdx, 'changed', outputObj ?? '', st.fields.get(snake(w))?.exampleValue, `set from parameter ${fromParam}`, b.id);
+        changed.push(w);
+      } else if (val !== undefined) {
         st.addField(w, 'input', stepIdx, 'changed', outputObj ?? '', val, undefined, b.id);
         changed.push(w);
       } else {
@@ -366,7 +391,7 @@ function visitFunction(st: VoyageState, fnId: string, parent: number | null, tra
         carried.push(w);
       }
     } else {
-      st.addField(w, 'generated', stepIdx, 'created', outputObj ?? inputObj ?? '', val, undefined, b.id);
+      st.addField(w, 'generated', stepIdx, 'created', outputObj ?? inputObj ?? '', val, fromParam ? `from parameter ${fromParam}` : undefined, b.id);
       created.push(w);
     }
   }
@@ -420,7 +445,7 @@ function visitFunction(st: VoyageState, fnId: string, parent: number | null, tra
       const handlerId = epNode?.meta.handlerId as string | undefined;
       const inputName = (epNode?.meta.input as string | undefined) ?? (e.meta.input as string | undefined);
       const outputName = (epNode?.meta.output as string | undefined) ?? (e.meta.output as string | undefined);
-      if (inputName) { st.addObject(inputName, st.steps.length); for (const f of st.objects.get(inputName)?.fields ?? []) if (st.hasField(f)) st.addField(f, 'input', st.steps.length, 'passed', inputName, undefined, `→ ${tb.name}`, tb.id); }
+      if (inputName) { st.addObject(inputName, st.steps.length); for (const f of st.inputFields(inputName)) if (st.hasField(f)) st.addField(f, 'input', st.steps.length, 'passed', inputName, undefined, `→ ${tb.name}`, tb.id); }
       if (handlerId && ctx.fnInfo.has(handlerId) && !st.visited.has(handlerId)) {
         const child = visitFunction(st, handlerId, step.index, transportT, depth + 1, [ev1, { kind: 'openapi', text: `door ${epNode!.displayName} → handler ${ctx.nodes.get(handlerId)?.displayName}` }], conf, 'http', inputName);
         if (child && outputName) { child.output = child.output ?? outputName; st.addObject(outputName, child.index); }
@@ -459,7 +484,7 @@ function visitFunction(st: VoyageState, fnId: string, parent: number | null, tra
       const dbId = ctx.parent.get(table.id) ?? ctx.g.edges.find((x) => x.kind === 'HAS_TABLE' && x.to === table.id)?.from;
       const db = dbId ? ctx.building(dbId) : undefined;
       if (!db) continue;
-      const ops = (e.meta.ops as string[]) ?? ['unknown'];
+      const ops = ev.op && ev.op !== 'unknown' ? [ev.op] : ((e.meta.ops as string[]) ?? ['unknown']);
       const isWrite = ops.includes('write') || ops.includes('unknown');
       const isRead = ops.includes('read');
       const cols = (ctx.out.get(table.id) ?? []).filter((x) => x.kind === 'HAS_COLUMN').map((x) => ctx.nodes.get(x.to)!.name);
@@ -469,12 +494,20 @@ function visitFunction(st: VoyageState, fnId: string, parent: number | null, tra
       const storedCols: string[] = [];
       if (isWrite) {
         for (const f of st.fields.values()) {
-          const col = cols.find((c) => fieldMatchesColumn(f.name, c));
+          const col = st.columnFor(f.name, cols);
           if (col) { st.addField(f.name, f.origin, stepIdx2, 'stored', '', undefined, `${table.name}.${col}`, db.id); storedCols.push(col); }
+        }
+        // persistence-assigned fields (@GeneratedValue id, timestamps) come into existence here
+        for (const gf of st.generated) {
+          const col = st.columnFor(gf, cols);
+          if (!col || st.hasField(gf)) continue;
+          st.addField(gf, 'generated', stepIdx2, 'created', '', undefined, `assigned by ${db.name}`, db.id);
+          st.addField(gf, 'generated', stepIdx2, 'stored', '', undefined, `${table.name}.${col}`, db.id);
+          storedCols.push(col);
         }
       }
       step.calls.push(`${isWrite ? 'write' : 'read'} ${table.name}`);
-      const s2 = st.pushStep({ parent: step.index, kind: 'db', title: db.name, operation: `${isWrite ? 'STORE → ' : 'RETRIEVE ← '}${table.name}`, buildingId: db.id, nodeId: table.id, transport: transportT, fieldsCreated: [], fieldsChanged: [], fieldsRead: isRead ? cols.slice(0, 12) : [], writes: isWrite ? [{ table: table.name, columns: [...new Set(storedCols.length ? storedCols : cols)] }] : [], reads: isRead ? [{ table: table.name }] : [], calls: [], source: table.source, evidence: [evidenceForEdge(e, `${ev.edge.meta.sources ? ((e.meta.sources as any[])[0]?.file?.split('/').pop() + ':' + (e.meta.sources as any[])[0]?.line) : ''} ${ops.join('/')} ${table.name}${table.source ? ` · schema ${table.source.file.split('/').pop()}:${table.source.line}` : ''}`)], confidence: Math.min(confidence, Number(e.meta.confidence ?? 0.8)) });
+      const s2 = st.pushStep({ parent: step.index, kind: 'db', title: db.name, operation: `${isWrite ? 'STORE → ' : 'RETRIEVE ← '}${table.name}`, buildingId: db.id, nodeId: table.id, transport: transportT, fieldsCreated: [], fieldsChanged: [], fieldsRead: isRead ? cols.slice(0, 12) : [], writes: isWrite ? [{ table: table.name, columns: [...new Set(storedCols.length ? storedCols : cols)] }] : [], reads: isRead ? [{ table: table.name }] : [], calls: [], source: table.source, evidence: [{ ...evidenceForEdge(e, `${ev.source ? ev.source.file.split('/').pop() + ':' + ev.source.line : ''} ${ops.join('/')} ${table.name}${table.source ? ` · schema ${table.source.file.split('/').pop()}:${table.source.line}` : ''}`), source: ev.source ?? (e.meta.source as Evidence['source']) }, ...(table.source ? [{ kind: 'schema' as const, text: `table ${table.name} defined in ${table.source.file.split('/').pop()}:${table.source.line}`, source: table.source }] : [])], confidence: Math.min(confidence, Number(e.meta.confidence ?? 0.8)) });
       void s2;
       // per-step reads: table columns that come back are 'read' fields
     } else if (ev.kind === 'external') {
@@ -533,12 +566,30 @@ function buildFromEndpoint(ctx: Ctx, b: Building, ep: GraphNode): Voyage | undef
   // step 0: the door itself
   if (inputName) {
     const o = st.addObject(inputName, 0);
-    for (const f of o?.fields ?? []) st.addField(f, 'input', 0, 'input', inputName, undefined, undefined, b.id);
+    for (const f of o ? st.inputFields(o.name) : []) st.addField(f, 'input', 0, 'input', inputName, undefined, undefined, b.id);
   }
   const doorStep = st.pushStep({ parent: null, kind: 'entry', title: b.name, operation: `door ${ep.displayName}`, buildingId: b.id, nodeId: ep.id, transport: undefined, input: inputName, output: outputName, fieldsCreated: [], fieldsChanged: [], fieldsRead: [], writes: [], reads: [], calls: [], source: ep.source, evidence: entryEvidence, confidence: 1 });
   if (handlerId && ctx.fnInfo.has(handlerId)) {
     const child = visitFunction(st, handlerId, doorStep.index, { type: 'internal', protocol: 'INTERNAL', label: 'handled by' }, 1, [{ kind: 'ast', text: `route handler for ${ep.displayName}`, source: ctx.nodes.get(handlerId)?.source }], 0.95, 'call', inputName);
     if (child && outputName && !child.output) child.output = outputName;
+  } else if (ep.meta.proxyTo && ctx.nodes.get(String(ep.meta.proxyTo))) {
+    // gateway route table door: forward to the downstream door, then continue into its handler
+    const target = ctx.nodes.get(String(ep.meta.proxyTo))!;
+    const tsvc = ctx.svcOf(target.id) ?? String(ep.meta.proxyService);
+    const tb = ctx.building(tsvc);
+    if (tb) {
+      const road = ctx.road(b.id, tb.id, 'REST');
+      const label = `route ${ep.meta.routePrefix ?? ''}/** → ${tb.name}${ep.meta.strip ? ` (strip ${ep.meta.strip})` : ''}`;
+      const transportT: VoyageTransport = { type: road?.type ?? 'road', protocol: 'REST', label, roadId: road?.id, method, endpoint: String(target.meta.path ?? '') };
+      const ev: Evidence = { kind: 'compose', text: `${ep.source?.file.split('/').pop()}:${ep.source?.line} — gateway route ${ep.meta.route} forwards ${ep.meta.routePrefix}/** to ${tb.name}`, source: ep.source };
+      const doorT = st.pushStep({ parent: doorStep.index, kind: 'http', title: tb.name, operation: `door ${target.displayName}`, buildingId: tb.id, nodeId: target.id, transport: transportT, input: inputName, output: outputName, fieldsCreated: [], fieldsChanged: [], fieldsRead: [], writes: [], reads: [], calls: [], source: target.source, evidence: [ev, { kind: ep.meta.spec || target.meta.spec ? 'openapi' : 'ast', text: `${target.source?.file.split('/').pop()}:${target.source?.line} — door ${target.displayName}`, source: target.source }], confidence: 0.85 });
+      doorStep.calls.push(`${tb.name} (${label})`);
+      const th = target.meta.handlerId as string | undefined;
+      if (th && ctx.fnInfo.has(th)) {
+        const child = visitFunction(st, th, doorT.index, { type: 'internal', protocol: 'INTERNAL', label: 'handled by' }, 2, [{ kind: 'ast', text: `route handler for ${target.displayName}`, source: ctx.nodes.get(th)?.source }], 0.9, 'call', inputName);
+        if (child && outputName && !child.output) child.output = outputName;
+      }
+    }
   } else {
     // gateway proxies / no handler: follow the building's outgoing routes from doors? Use PROXY dependencies of the service that match this path
     for (const e of (ctx.out.get(b.nodeId) ?? []).filter((e) => e.kind === 'DEPENDS_ON' && e.meta.method === 'PROXY' && path.startsWith(String(e.meta.proxyPrefix ?? '')))) {

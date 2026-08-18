@@ -2,10 +2,11 @@
 import { store, DEFAULT_LAYERS, type Layers } from '../state';
 
 const PRESETS: Record<string, Partial<Layers>> = {
-  Architecture: { services: true, apis: false, databases: true, queues: true, externals: true, routes: true, labels: true, docs: false },
-  Data: { services: true, apis: false, databases: true, queues: false, externals: false, routes: true, labels: true, docs: false },
-  API: { services: true, apis: true, databases: false, queues: false, externals: true, routes: true, labels: true, docs: false },
-  Documentation: { services: true, apis: false, databases: true, queues: true, externals: false, routes: false, labels: true, docs: true },
+  Architecture: { services: true, apis: false, databases: true, queues: true, externals: true, routes: true, labels: true, classes: false, functions: false, docs: false },
+  Data: { services: true, apis: false, databases: true, queues: false, externals: false, routes: true, labels: true, classes: false, functions: false, docs: false },
+  API: { services: true, apis: true, databases: false, queues: false, externals: true, routes: true, labels: true, classes: false, functions: false, docs: false },
+  Code: { services: true, apis: true, databases: true, queues: true, externals: false, routes: true, labels: true, classes: true, functions: true, docs: false },
+  Documentation: { services: true, apis: false, databases: true, queues: true, externals: false, routes: false, labels: true, classes: false, functions: false, docs: true },
   All: { ...DEFAULT_LAYERS },
 };
 const LABELS: [keyof Layers, string][] = [
@@ -16,6 +17,8 @@ const LABELS: [keyof Layers, string][] = [
   ['externals', 'External services'],
   ['routes', 'Routes'],
   ['labels', 'Labels'],
+  ['classes', 'Classes (rooms) — x-ray on the map, rooms inside'],
+  ['functions', 'Functions (machines)'],
   ['docs', 'Documentation markers'],
 ];
 

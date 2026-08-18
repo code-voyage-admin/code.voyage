@@ -4,8 +4,8 @@
     {
       "name": "voyage-engine",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@code-voyage/engine", "exec", "tsx", "src/cli.ts", "serve", "../../examples/spring-petclinic-microservices", "--port", "4173"],
-      "port": 4173
+      "runtimeArgs": ["--filter", "@code-voyage/engine", "exec", "tsx", "src/cli.ts", "serve", "../../examples/spring-petclinic-microservices", "--port", "4180"],
+      "port": 4180
     }
   ]
 }

@@ -12,6 +12,7 @@ Usage:
   voyage analyze <repo> [-o <dir>] [--ai] [--name <name>]   Analyze a repository, write graph.json + world.json
   voyage serve [repo] [--port 4173] [--ai] [--open]         Start the local server (+ analyze repo if given)
   voyage summary <repo>                                    Print a text summary of the world (no 3D)
+  voyage bench <suite-dir> [--case B01] [--json] [-v]      Run a benchmark suite (ground truth vs. detected voyages)
 
 Options:
   -o, --out <dir>   Output directory (default: <repo>/.voyage)
@@ -28,6 +29,8 @@ function parseArgs(argv: string[]) {
     if (a === '-o' || a === '--out') args.out = argv[++i];
     else if (a === '--port') args.port = argv[++i];
     else if (a === '--name') args.name = argv[++i];
+    else if (a === '--case') args.case = argv[++i];
+    else if (a === '-v') args.verbose = true;
     else if (a.startsWith('--')) args[a.slice(2)] = true;
     else positional.push(a);
   }
@@ -60,6 +63,18 @@ async function main() {
     }
     printSummary(world, graph);
     return;
+  }
+  if (cmd === 'bench') {
+    const dir = positional[0];
+    if (!dir) {
+      console.error('benchmark suite directory required (e.g. benchmarks/petclinic)');
+      process.exit(1);
+    }
+    const { runSuite, renderReport } = await import('./bench/runner.js');
+    const result = await runSuite(dir, { only: args.case as string | undefined, progress: (m) => console.error('· ' + m) });
+    if (args.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(renderReport(result, !!args.verbose));
+    process.exit(result.pass ? 0 : 2);
   }
   if (cmd === 'serve') {
     await startServer({ root: positional[0], port: args.port ? Number(args.port) : undefined, ai: !!args.ai, open: !!args.open });

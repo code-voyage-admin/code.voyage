@@ -146,7 +146,7 @@ export class GraphBuilder {
     for (const n of nodes) stats[`nodes.${n.kind}`] = (stats[`nodes.${n.kind}`] ?? 0) + 1;
     for (const e of edges) stats[`edges.${e.kind}`] = (stats[`edges.${e.kind}`] ?? 0) + 1;
     return {
-      version: '0.1',
+      version: '0.2',
       system: { id: 'system', name: this.systemName, root: this.root },
       generatedAt: new Date().toISOString(),
       nodes,

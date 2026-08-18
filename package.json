@@ -1,6 +1,6 @@
 {
   "name": "code-voyage",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Code.Voyage \u2014 turn a software repository into an explorable Minecraft-like 3D world.",
   "scripts": {
@@ -9,12 +9,15 @@
     "analyze": "node packages/engine/dist/cli.js analyze",
     "serve": "node packages/engine/dist/cli.js serve",
     "demo": "node packages/engine/dist/cli.js serve . --open",
-    "test": "pnpm --filter @code-voyage/engine test",
+    "test": "pnpm --filter @code-voyage/engine test && pnpm run test:bench",
+    "bench": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts bench ../../benchmarks/petclinic",
+    "bench:petclinic": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts bench ../../benchmarks/petclinic",
     "dev:engine": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts serve",
     "predemo": "pnpm build",
     "sample:petclinic": "git clone --depth 1 https://github.com/spring-petclinic/spring-petclinic-microservices examples/spring-petclinic-microservices",
     "demo:petclinic": "node packages/engine/dist/cli.js serve examples/spring-petclinic-microservices --open",
-    "demo:nebula": "node packages/engine/dist/cli.js serve examples/nebula-books --open"
+    "demo:nebula": "node packages/engine/dist/cli.js serve examples/nebula-books --open",
+    "test:bench": "sh -c 'if [ -d examples/spring-petclinic-microservices ]; then pnpm --filter @code-voyage/engine exec tsx src/cli.ts bench ../../benchmarks/petclinic; else echo \"PetClinic sample not cloned (pnpm sample:petclinic) \u2014 benchmark skipped\"; fi'"
   },
   "packageManager": "pnpm@10.33.0",
   "pnpm": {

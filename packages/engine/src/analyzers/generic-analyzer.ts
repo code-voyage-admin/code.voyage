@@ -3,7 +3,7 @@
  * Deliberately conservative: it only records what it can see literally in the text.
  */
 import { countLines } from './fs.js';
-import { emptyFacts, isFieldName, looksLikeSql, tablesFromSql, type EndpointFact, type FileFacts, type FunctionFact } from './facts.js';
+import { emptyFacts, isFieldName, looksLikeSql, tablesFromSql, type ClassFact, type EndpointFact, type FileFacts, type FunctionFact } from './facts.js';
 
 const LANG_BY_EXT: Record<string, string> = {
   '.py': 'py', '.go': 'go', '.java': 'java', '.kt': 'kotlin', '.rb': 'ruby', '.php': 'php', '.cs': 'csharp', '.rs': 'rust', '.scala': 'scala',
@@ -11,6 +11,120 @@ const LANG_BY_EXT: Record<string, string> = {
 
 export function langOfExt(ext: string): string | undefined {
   return LANG_BY_EXT[ext];
+}
+
+const JVM_KEYWORDS = /^(if|for|while|switch|catch|return|new|else|synchronized|super|this|throw|do|try|case|default|assert|yield|when|is|in|as|not|and|or|typeof|sizeof|await|using|lock|fixed|checked|unchecked|foreach|goto)$/;
+const JVM_MODIFIERS = /^(?:(?:public|private|protected|static|final|abstract|synchronized|native|default|strictfp|transient|volatile|async|override|open|suspend|inline|internal|virtual|sealed|partial|unsafe|extern|new|operator|tailrec|infix|fun|def)\s+)*/;
+const WRAPPER_TYPES = /^(?:Mono|Flux|Optional|List|Set|Collection|Iterable|ResponseEntity|CompletableFuture|Future|Callable|Supplier|Publisher|Single|Maybe|Observable|Deferred|Task|ActionResult|Result|Either|Try|Page|Slice|Stream|Promise|Array|ArrayList|LinkedList|Sequence|Response|HttpEntity|Uni|Multi)<(.+)>$/;
+/** `Mono<Optional<Owner>>` -> `Owner`; `List<Visit>` -> `Visit`; keeps generic simple names, drops package prefixes */
+export function unwrapType(t: string | undefined): string | undefined {
+  if (!t) return undefined;
+  let s = t.trim().replace(/\?$/, '').replace(/^(?:final|val|var)\s+/, '');
+  for (let i = 0; i < 6; i++) {
+    const m = s.match(WRAPPER_TYPES);
+    if (!m) break;
+    s = m[1].trim();
+  }
+  s = s.replace(/^[\w.]*\./, '');
+  const g = s.match(/^([A-Za-z_][\w]*)\s*<(.+)>$/);
+  if (g && /^(Map|HashMap|Dictionary|Pair|Tuple\d*)$/.test(g[1])) return g[1];
+  if (g) return g[1] === 'Array' ? unwrapType(g[2]) : g[1];
+  return s.replace(/\[\]$/, '');
+}
+/** split a parameter list on top-level commas (ignores commas inside <>, () and []) */
+function splitTopLevel(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of s) {
+    if (ch === '<' || ch === '(' || ch === '[') depth++;
+    else if (ch === '>' || ch === ')' || ch === ']') depth--;
+    if (ch === ',' && depth === 0) {
+      out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+/**
+ * JVM / C# method header, possibly spanning several lines and with annotated parameters
+ * (`public Optional<Owner> findOwner(@PathVariable("ownerId") @Min(1) int ownerId) {`).
+ * Returns the parsed header and the index of the line that closes the parameter list.
+ */
+export function matchBraceMethod(lines: string[], i: number, lang: string, inInterface: boolean): { name: string; params: string[]; paramTypes: string[]; returnType?: string; endIdx: number; opensBody: boolean } | undefined {
+  const l = lines[i].trim();
+  if (!l || l.startsWith('@') || l.startsWith('//') || l.startsWith('*') || l.startsWith('/*')) return undefined;
+  const open = l.indexOf('(');
+  if (open <= 0) return undefined;
+  const head = l.slice(0, open).trim();
+  if (/[=;.:{}!<>]$/.test(head) || /[=]/.test(head)) return undefined; // assignment / chained call / statement
+  const nameM = head.match(/([A-Za-z_][\w$]*)$/);
+  if (!nameM) return undefined;
+  const name = nameM[1];
+  let pre = head.slice(0, head.length - name.length).trim();
+  if (JVM_KEYWORDS.test(name)) return undefined;
+  if (lang === 'kotlin' || lang === 'scala') {
+    if (!/\b(fun|def)\s*$/.test(pre) && !/\b(fun|def)\s+[\w.<>]*\s*$/.test(pre)) return undefined;
+  } else {
+    pre = pre.replace(JVM_MODIFIERS, '');
+    if (!pre) return undefined; // constructor or bare call `save(` — Java requires a return type
+    if (/^[a-z]/.test(name) === false && !/^[A-Z]/.test(pre)) return undefined;
+    if (!/^(?:<[^>]*>\s*)?[A-Za-z_][\w.<>\[\],?\s]*[\w>\]]$/.test(pre)) return undefined; // must look like a type
+    if (/^[a-z]/.test(name) === false) return undefined; // constructors / PascalCase are not methods (C# handled loosely)
+  }
+  // find the matching ')' (may span lines)
+  let depth = 0;
+  let params = '';
+  let endIdx = i;
+  let rest = '';
+  outer: for (let j = i; j < Math.min(lines.length, i + 20); j++) {
+    const s = j === i ? l.slice(open) : lines[j];
+    for (let k = 0; k < s.length; k++) {
+      const ch = s[k];
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) {
+          endIdx = j;
+          rest = s.slice(k + 1).trim();
+          break outer;
+        }
+      }
+      if (!(j === i && k === 0)) params += ch;
+    }
+    params += ' ';
+    if (j === i + 19) return undefined;
+  }
+  if (depth !== 0) return undefined;
+  const opensBody = /^(?:throws\s+[\w.,\s]+)?\s*(?:\{|=|:|$)/.test(rest) && !/^\s*[;]/.test(rest);
+  const abstractDecl = /^(?:throws\s+[\w.,\s]+)?\s*;\s*$/.test(rest);
+  if (!opensBody && !(abstractDecl && (inInterface || /\babstract\b|\bnative\b/.test(head)))) return undefined;
+  if (opensBody && /^\s*=/.test(rest) && lang === 'java') return undefined; // `int x = foo(...)` slipped through
+  const parts = splitTopLevel(params.replace(/\s+/g, ' ').trim());
+  const names: string[] = [];
+  const types: string[] = [];
+  for (let p of parts) {
+    p = p.replace(/@[\w.]+(?:\([^)]*\))?\s*/g, '').replace(/^\s*(?:final|val|var|out|ref|in|params)\s+/, '').trim();
+    if (!p) continue;
+    if (lang === 'kotlin' || lang === 'scala') {
+      const km = p.match(/^([\w$]+)\s*:\s*(.+?)(?:\s*=.*)?$/);
+      if (km) {
+        names.push(km[1]);
+        types.push(km[2].trim());
+      }
+    } else {
+      const jm = p.match(/^(.+?)\s+([\w$]+)(?:\s*=.*)?$/);
+      if (jm) {
+        names.push(jm[2]);
+        types.push(jm[1].trim());
+      }
+    }
+  }
+  let returnType: string | undefined;
+  if (lang === 'kotlin' || lang === 'scala') returnType = rest.match(/^:\s*([\w.<>\[\]?, ]+?)\s*(?:\{|=|$)/)?.[1]?.trim();
+  else returnType = pre.replace(/^<[^>]*>\s*/, '').trim() || undefined;
+  return { name, params: names, paramTypes: types, returnType, endIdx, opensBody };
 }
 
 export function analyzeGenericFile(rel: string, text: string, ext: string): FileFacts {
@@ -37,9 +151,34 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
   };
 
   let currentFn: string | undefined;
-  let currentClass: { name: string; line: number; methods: FunctionFact[]; decorators: string[]; indent: number } | undefined;
+  let currentFnFact: FunctionFact | undefined;
+  let currentClass: { name: string; line: number; methods: FunctionFact[]; decorators: string[]; indent: number; fact: ClassFact } | undefined;
   let classPrefix = '';
   let pendingDecorators: string[] = [];
+  /** annotations seen since the last field/method (JVM): @Id @GeneratedValue @Column(name=...) */
+  let pendingFieldDecorators: string[] = [];
+  /** JVM / C#: brace depth inside the current method body (0 = not inside a method) */
+  let fnDepth = 0;
+  /** local variable declarations of the current method: name -> type */
+  let locals = new Map<string, string>();
+  const braceLang = lang === 'java' || lang === 'kotlin' || lang === 'scala' || lang === 'csharp';
+  const jvmLang = lang === 'java' || lang === 'kotlin' || lang === 'scala';
+  // JVM: field initialisers holding URLs / paths (private String hostname = "http://visits-service/";)
+  if (jvmLang || lang === 'csharp') {
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^\s*(?:(?:private|protected|public|final|static|readonly|const|val|var)\s+)*(?:String|string|val|var)\s+([a-z][A-Za-z0-9_]*)\s*=\s*"([^"]+)"/);
+      if (m && /^(?:https?:\/\/|lb:\/\/|\/)/.test(m[2])) constStrings.set(m[1], m[2]);
+    }
+  }
+  const receiverType = (recv: string | undefined): string | undefined => {
+    if (!recv || recv === 'this' || recv === 'self' || recv === '?') return undefined;
+    if (locals.has(recv)) return locals.get(recv);
+    if (currentFnFact?.params && currentFnFact.paramTypes) {
+      const i = currentFnFact.params.indexOf(recv);
+      if (i >= 0 && currentFnFact.paramTypes[i]) return currentFnFact.paramTypes[i];
+    }
+    return currentClass?.fact.fieldTypes?.[recv];
+  };
 
   const pendingEps: EndpointFact[] = []; // decorator-declared endpoints waiting for the function that follows
   const pushEndpoint = (method: string, path: string, line: number, protocol: 'REST' | 'WEBSOCKET' | 'GRPC' = 'REST', fromDecorator = true) => {
@@ -74,6 +213,7 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
     // ---- decorators / annotations (collected for the next def)
     if (l.startsWith('@')) {
       pendingDecorators.push(l);
+      pendingFieldDecorators.push(l);
       // Python route decorators
       if ((m = l.match(/^@(?:\w+\.)?(?:route|api_route)\(\s*["']([^"']+)["'](?:.*methods\s*=\s*\[([^\]]*)\])?/))) {
         const methods = m[2] ? m[2].replace(/["'\s]/g, '').split(',').filter(Boolean) : ['GET'];
@@ -108,12 +248,23 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
     }
 
     // ---- class
-    if ((m = l.match(/^(?:export\s+|public\s+|abstract\s+|final\s+|data\s+|open\s+|sealed\s+|internal\s+)*(?:class|struct|interface|trait|record|enum|object)\s+([A-Za-z_][A-Za-z0-9_]*)/)) && !/^\s*(?:return|new)\b/.test(l)) {
-      const name = m[1];
+    if ((m = l.match(/^(?:export\s+|public\s+|abstract\s+|final\s+|data\s+|open\s+|sealed\s+|internal\s+|static\s+|private\s+|protected\s+)*(class|struct|interface|trait|record|enum|object)\s+([A-Za-z_][A-Za-z0-9_]*)/)) && !/^\s*(?:return|new)\b/.test(l)) {
+      const name = m[2];
+      const kind = m[1] as ClassFact['kind'];
       const indent = raw.search(/\S/);
-      currentClass = { name, line: ln, methods: [], decorators: pendingDecorators, indent };
       const ext = l.match(/(?:extends|:|<)\s*([A-Za-z_][A-Za-z0-9_.]*)/)?.[1];
-      facts.classes.push({ name, line: ln, endLine: ln, methods: currentClass.methods, decorators: pendingDecorators, extends: ext });
+      const cf: ClassFact = { name, line: ln, endLine: ln, methods: [], decorators: pendingDecorators, extends: ext, kind, fieldTypes: {} };
+      // Spring Data style repository → entity
+      const repo = l.match(/(?:extends|:)\s*(?:[\w.]*(?:Jpa|Crud|ListCrud|Paging(?:AndSorting)?|Mongo|Reactive\w*|R2dbc|Elasticsearch|Cassandra|Neo4j|Couchbase|Redis|Query|Simple)Repository|JpaSpecificationExecutor)\s*<\s*(\w+)/);
+      if (repo) cf.repositoryOf = repo[1];
+      else if (pendingDecorators.some((d) => /^@Repository\b/.test(d))) cf.repositoryOf = '?';
+      const tbl = pendingDecorators.map((d) => d.match(/^@Table\s*\(\s*(?:name\s*=\s*)?["']([^"']+)["']/)?.[1]).find(Boolean);
+      if (tbl) cf.table = tbl;
+      else if (pendingDecorators.some((d) => /^@(Entity|Document)\b/.test(d))) cf.table = name;
+      currentClass = { name, line: ln, methods: cf.methods, decorators: pendingDecorators, indent, fact: cf };
+      facts.classes.push(cf);
+      fnDepth = 0;
+      currentFnFact = undefined;
       const isModel = pendingDecorators.some((d) => /@(Entity|Table|Document|dataclass|Model)/.test(d)) || /Entity$|Model$|Schema$|Dto$|DTO$|Request$|Response$|Event$/.test(name) || /\((?:db\.Model|Base|BaseModel|models\.Model|SQLModel)\)/.test(l) || (lang === 'go' && /struct/.test(l));
       if (isModel) {
         facts.types.push({ name, line: ln, endLine: ln, kind: /Entity|Model/.test(name) || pendingDecorators.some((d) => /@(Entity|Table)/.test(d)) ? 'model' : 'class', fields: [] });
@@ -138,15 +289,37 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
       if (fm && !/^(return|if|for|while|def|func|self)$/.test(fm[1])) {
         t.fields.push(fm[1]);
         t.endLine = ln;
+        // JPA-style column metadata carried by the annotations right above the field
+        if (pendingFieldDecorators.some((d) => /^@GeneratedValue\b|^@CreationTimestamp\b|^@UpdateTimestamp\b|^@CreatedDate\b|^@LastModifiedDate\b|^@Version\b/.test(d))) (t.generated ??= []).push(fm[1]);
+        const col = pendingFieldDecorators.map((d) => d.match(/^@(?:Column|JoinColumn)\s*\(\s*(?:.*?\bname\s*=\s*)["']([^"']+)["']/)?.[1]).find(Boolean);
+        if (col && col !== fm[1]) (t.columns ??= {})[fm[1]] = col;
       }
+      pendingFieldDecorators = [];
+    }
+
+    // ---- JVM / C#: class fields (name -> type) declared outside method bodies
+    if (braceLang && currentClass && fnDepth === 0 && (m = l.match(/^(?:(?:private|protected|public|final|static|transient|volatile|readonly|lateinit|val|var|internal)\s+)*((?:[A-Z][\w.]*|int|long|double|float|boolean|short|byte|char|string|bool|decimal)(?:<[^;=]*>)?(?:\[\])?)\s+([a-z][A-Za-z0-9_]*)\s*(?:[;=]|$)/))) {
+      currentClass.fact.fieldTypes![m[2]] = m[1].replace(/<.*$/, '').replace(/\[\]$/, '');
     }
 
     // ---- function
     let fname: string | undefined;
     let params: string[] | undefined;
+    let paramTypes: string[] | undefined;
+    let returnType: string | undefined;
+    let headerEnd = i;
     if (lang === 'py' && (m = l.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/))) { fname = m[1]; params = m[2].split(',').map((p) => p.trim().split(/[:=]/)[0]).filter((p) => p && p !== 'self' && p !== 'cls'); }
     else if (lang === 'go' && (m = l.match(/^func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/))) { fname = m[1]; params = m[2].split(',').map((p) => p.trim().split(/\s+/)[0]).filter(Boolean); }
-    else if ((lang === 'java' || lang === 'kotlin' || lang === 'csharp' || lang === 'scala') && (m = l.match(/^(?:(?:public|private|protected|static|final|async|override|open|suspend|fun|def|synchronized|abstract|virtual)\s+)*(?:[\w<>\[\],.?]+\s+)?([a-z][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:throws\s+[\w, ]+)?\s*(?:\{|=|:|$)/)) && !/^(if|for|while|switch|catch|return|new|else|synchronized|super|this)$/.test(m[1]) && !/[=;]\s*$/.test(l.replace(/\{$/, ''))) { fname = m[1]; params = m[2].split(',').map((p) => p.trim().split(/\s+/).pop()!).filter(Boolean); }
+    else if (braceLang && fnDepth === 0) {
+      const bm = matchBraceMethod(lines, i, lang, currentClass?.fact.kind === 'interface');
+      if (bm) {
+        fname = bm.name;
+        params = bm.params;
+        paramTypes = bm.paramTypes;
+        returnType = bm.returnType;
+        headerEnd = bm.endIdx;
+      }
+    }
     else if (lang === 'ruby' && (m = l.match(/^def\s+(?:self\.)?([A-Za-z_][A-Za-z0-9_?!]*)/))) fname = m[1];
     else if (lang === 'php' && (m = l.match(/function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/))) fname = m[1];
     else if (lang === 'rust' && (m = l.match(/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)/))) fname = m[1];
@@ -154,7 +327,19 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
       for (const ep of pendingEps) ep.handler = currentClass ? `${currentClass.name}.${fname}` : fname;
       pendingEps.length = 0;
       const indent = raw.search(/\S/);
-      const f: FunctionFact = { name: fname, line: ln, endLine: ln, exported: !/^_/.test(fname), params, decorators: pendingDecorators };
+      const f: FunctionFact = { name: fname, line: ln, endLine: ln, exported: !/^_/.test(fname), params, paramTypes, returnType: unwrapType(returnType) ?? returnType, decorators: pendingDecorators };
+      if (braceLang) {
+        currentFnFact = f;
+        locals = new Map();
+        // brace depth from the header line(s) after the parameter list
+        const tail = lines.slice(i, headerEnd + 1).join('\n');
+        const afterParams = tail.slice(tail.lastIndexOf(')') + 1);
+        fnDepth = Math.max(0, (afterParams.match(/\{/g) ?? []).length - (afterParams.match(/\}/g) ?? []).length); // 0 = abstract decl / expression body
+        if (headerEnd > i) {
+          f.endLine = headerEnd + 1;
+          for (let j = i + 1; j <= headerEnd; j++) lines[j] = ''; // consumed by the header: do not re-scan
+        }
+      }
       if (currentClass && indent > currentClass.indent && (lang === 'py' || lang === 'ruby' || lang === 'java' || lang === 'kotlin' || lang === 'csharp' || lang === 'php' || lang === 'scala')) currentClass.methods.push(f);
       else if (lang === 'go' && /^func\s+\(/.test(l)) {
         const recv = l.match(/^func\s+\(\s*\w*\s*\*?(\w+)\)/)?.[1];
@@ -173,8 +358,25 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
       if (c && c.endLine === c.line) c.endLine = ln - 1;
     }
     for (const c of facts.classes) if (c.line <= ln) c.endLine = Math.max(c.endLine, currentClass && c.name === currentClass.name ? ln : c.endLine);
-    for (const f of facts.functions) if (currentFn === f.name) f.endLine = ln;
-    if (currentClass) for (const f of currentClass.methods) if (currentFn === f.name) f.endLine = ln;
+    if (braceLang && currentFnFact) currentFnFact.endLine = ln; // exact: overloads / same-named methods must not extend each other
+    else {
+      for (const f of facts.functions) if (currentFn === f.name) f.endLine = ln;
+      if (currentClass) for (const f of currentClass.methods) if (currentFn === f.name) f.endLine = ln;
+    }
+    // JVM / C#: close the method when its braces balance; record typed locals inside the body
+    if (braceLang && currentFnFact && fnDepth > 0 && !(fname && ln === currentFnFact.line)) {
+      const code = l.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+      fnDepth += (code.match(/\{/g) ?? []).length - (code.match(/\}/g) ?? []).length;
+      if (fnDepth <= 0) {
+        currentFnFact.endLine = ln;
+        currentFn = undefined;
+        currentFnFact = undefined;
+        fnDepth = 0;
+        locals = new Map();
+      }
+    }
+    if (braceLang && currentFnFact && (m = l.match(/^(?:final\s+|val\s+|var\s+)?([A-Z][\w.]*)(?:<[^>]*>)?(?:\[\])?\s+([a-z][A-Za-z0-9_]*)\s*[=:;]/))) locals.set(m[2], m[1].replace(/^[\w.]*\./, ''));
+    if ((lang === 'kotlin' || lang === 'scala') && currentFnFact && (m = l.match(/^(?:val|var)\s+([a-z][A-Za-z0-9_]*)\s*:\s*([A-Z][\w.]*)/))) locals.set(m[1], m[2]);
 
     // ---- endpoints in code (Go / Java functional / Ruby / PHP)
     if (lang === 'go') {
@@ -207,9 +409,14 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
     } else if (lang === 'go' && (m = l.match(/http\.NewRequest(?:WithContext)?\(\s*(?:ctx\s*,\s*)?(?:http\.Method(\w+)|"(\w+)")\s*,\s*(?:fmt\.Sprintf\()?\s*"([^"]+)"/))) {
       facts.httpCalls.push({ method: (m[1] ?? m[2]).toUpperCase(), url: resolve(m[3]), line: ln, fn: currentFn });
       facts.capabilities.add('http-client');
-    } else if ((m = l.match(/\.(?:uri|baseUrl|url)\(\s*(f?["'`])((?:https?|lb):\/\/[^"'`]+|\{\{[^"'`]+)["'`]/))) {
-      // Spring WebClient / RestClient fluent style: .uri("http://customers-service/owners/{id}")
-      facts.httpCalls.push({ method: 'GET', url: resolve(m[2].replace(/^lb:\/\//, 'http://')), line: ln, fn: currentFn });
+    } else if ((m = l.match(/\.(?:uri|baseUrl|url)\(\s*(f?["'`])((?:https?|lb):\/\/[^"'`]+|\{\{[^"'`]+)["'`]/)) || (m = l.match(/\.(?:uri|baseUrl|url)\(\s*([a-z][A-Za-z0-9_]*)\s*\+\s*(["'`])([^"'`]+)["'`]/))) {
+      // Spring WebClient / RestClient fluent style: .uri("http://customers-service/owners/{id}") or .uri(hostname + "pets/visits")
+      const url = m.length > 3 && m[3] !== undefined && constStrings.has(m[1]) ? constStrings.get(m[1])!.replace(/\/$/, '') + '/' + m[3].replace(/^\//, '') : m.length > 3 && m[3] !== undefined ? `{{${m[1]}}}/${m[3].replace(/^\//, '')}` : m[2];
+      // HTTP verb: `.get()` / `.post()` / `.method(HttpMethod.PUT)` on this or the previous few lines
+      const ctxText = lines.slice(Math.max(0, i - 4), i + 1).join(' ');
+      const verb = ctxText.match(/\.(get|post|put|patch|delete|head)\s*\(\s*\)(?![^]*\.(?:get|post|put|patch|delete)\s*\(\s*\))/i)?.[1] ?? ctxText.match(/\.method\(\s*HttpMethod\.(\w+)/)?.[1];
+      const u = url.replace(/^lb:\/\//, 'http://');
+      facts.httpCalls.push({ method: verb ? verb.toUpperCase() : 'GET', url: jvmLang ? u : resolve(u), line: ln, fn: currentFn }); // JVM keeps {var} URI templates
       facts.capabilities.add('http-client');
     } else if ((m = l.match(/\b(?:urlopen|fetch|HttpRequest\.newBuilder\(\)\.uri|URI\.create|WebClient\.create|RestClient\.create)\(\s*(f?["'`])([^"'`]+)["'`]/))) {
       facts.httpCalls.push({ method: 'GET', url: resolve(m[2]), line: ln, fn: currentFn });
@@ -284,13 +491,36 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
         for (const km of l.matchAll(/\b([A-Z][a-z]+[A-Za-z0-9]*)\s*[:=]\s*/g)) if (lang === 'go' && isFieldName(km[1].charAt(0).toLowerCase() + km[1].slice(1))) (cur.writes ??= []).includes(km[1]) || cur.writes!.push(km[1]);
         for (const rm of l.matchAll(/\.([a-z_][A-Za-z0-9_]*)\b(?!\s*\()/g)) if (isFieldName(rm[1])) (cur.reads ??= []).includes(rm[1]) || cur.reads!.push(rm[1]);
         for (const om of l.matchAll(/\b([A-Z][a-z]+[A-Za-z0-9]*)\s*\(/g)) if (!/^(Column|String|Integer|Exception|Error|Optional|List|Dict|Field|Depends|Query|Body|Path|Header|APIRouter|FastAPI|Flask|Blueprint|Session|Base|Bool|Float|Int|Print|Println|Sprintf|Errorf|New)$/.test(om[1])) (cur.objects ??= []).includes(om[1]) || cur.objects!.push(om[1]);
+        // JVM / C# bean style: visit.setPetId(petId) writes petId, owner.getPetIds() reads petIds
+        if (braceLang) {
+          for (const sm of l.matchAll(/\.set([A-Z][A-Za-z0-9_]*)\s*\(\s*([^()]*?)\s*\)/g)) {
+            const f = sm[1].charAt(0).toLowerCase() + sm[1].slice(1);
+            if (!isFieldName(f)) continue;
+            (cur.writes ??= []).includes(f) || cur.writes!.push(f);
+            const arg = sm[2];
+            const lit = arg.match(/^(?:"([^"]*)"|'([^']*)'|(\d+(?:\.\d+)?)|(true|false)|([A-Z][A-Z0-9_]*(?:\.[A-Z][A-Z0-9_]*)?))$/);
+            if (lit) (cur.writeValues ??= {})[f] = lit[1] ?? lit[2] ?? lit[3] ?? lit[4] ?? lit[5];
+            else if (/^[a-z]\w*$/.test(arg) && cur.params?.includes(arg)) (cur.writeValues ??= {})[f] = `@param:${arg}`;
+          }
+          for (const gm of l.matchAll(/\.(?:get|is)([A-Z][A-Za-z0-9_]*)\s*\(\s*\)/g)) {
+            const f = gm[1].charAt(0).toLowerCase() + gm[1].slice(1);
+            if (isFieldName(f)) (cur.reads ??= []).includes(f) || cur.reads!.push(f);
+          }
+        }
       }
     }
     // ---- internal calls (best effort)
-    if (currentFn) {
-      for (const cm of l.matchAll(/\b(?:self\.|this\.)?([a-z_][A-Za-z0-9_]{2,})\s*\(/g)) {
-        const callee = cm[1];
-        if (!/^(if|for|while|switch|return|print|len|str|int|range|isinstance|super|catch|func|def|fmt|make|append|new|await|async|elif|except|with|not|and|or|in|is|log|require|import|println|printf|sprintf|errorf|assert|throw|typeof|delete|void|do|try|foreach|each|map|filter|puts)$/.test(callee)) facts.calls.push({ caller: currentFn, callee, line: ln });
+    if (currentFn && !(braceLang && fname)) {
+      // receiver.callee( | ).callee( (chained: receiver unknown) | callee( (bare / this.)
+      const compact = l.replace(/\s*\.\s*/g, '.');
+      for (const cm of compact.matchAll(/(?:([A-Za-z_][A-Za-z0-9_]*)|([)\]"']))?(\.)?\b([a-z_][A-Za-z0-9_]{2,})\s*\(/g)) {
+        const callee = cm[4];
+        if (/^(if|for|while|switch|return|print|len|str|int|range|isinstance|super|catch|func|def|fmt|make|append|new|await|async|elif|except|with|not|and|or|in|is|log|require|import|println|printf|sprintf|errorf|assert|throw|typeof|delete|void|do|try|foreach|each|map|filter|puts)$/.test(callee)) continue;
+        if (braceLang && /^(synchronized|when|orElseThrow|orElse|orElseGet|ifPresent|thenReturn|thenApply|flatMap|subscribe|block|retrieve|bodyToMono|bodyToFlux|build|toList|collect|stream|forEach|equals|hashCode|toString|valueOf|format|getClass|isEmpty|isPresent|size|length|contains|of|get|set|add|put|remove|apply|accept|test|run|call|transform|onErrorResume|onErrorReturn|doOnNext|thenAccept|joining|toArray|iterator|hasNext|next|compareTo|matches|split|trim|substring|indexOf|charAt|startsWith|endsWith|toLowerCase|toUpperCase|replace|concat|info|debug|warn|error|trace|getLogger|just|empty|defer|fromIterable|zip|then|uri|header|headers|body|bodyValue|exchange|onStatus|timeout|retry|cache)$/.test(callee)) continue;
+        let receiver: string | undefined = cm[3] ? (cm[1] ?? '?') : undefined;
+        if (receiver === 'this' || receiver === 'self' || receiver === 'cls') receiver = undefined;
+        const rt = receiverType(receiver);
+        facts.calls.push({ caller: currentFn, callee, line: ln, receiver, receiverType: rt });
       }
     }
   }

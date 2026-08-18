@@ -43,7 +43,7 @@ export class AskTheWorld {
     this.el = document.createElement('div');
     this.el.id = 'ask';
     this.el.classList.add('hidden');
-    this.el.innerHTML = `<div class="panel-title" style="margin:0 0 6px;display:flex;justify-content:space-between">ASK THE WORLD <a data-close style="cursor:pointer;color:var(--muted)">✕</a></div><input id="ask-input" type="text" placeholder="Where is paymentId created?  ·  What uses Risk Engine?  ·  What happens after POST /payments?" /><div class="answer muted">Try: <em>Where is Payment stored?</em> · <em>What connects Payment Service and Ledger Service?</em> · <em>Why is Old Refund Service isolated?</em> · <em>Where is the architecture document for Payment Service?</em></div>`;
+    this.el.innerHTML = `<div class="panel-title" style="margin:0 0 6px;display:flex;justify-content:space-between">ASK THE WORLD <a data-close style="cursor:pointer;color:var(--muted)">✕</a></div><input id="ask-input" type="text" placeholder="Where is ownerId created?  ·  What uses Customers Service?  ·  What happens after GET /owners/{ownerId}?" /><div class="answer muted">Try: <em>Where is Owner stored?</em> · <em>What connects API Gateway and Visits Service?</em> · <em>Why is this building isolated?</em> · <em>Where is the README for Customers Service?</em></div>`;
     document.getElementById('viewport')!.appendChild(this.el);
     this.input = this.el.querySelector('#ask-input') as HTMLInputElement;
     this.answerEl = this.el.querySelector('.answer') as HTMLElement;

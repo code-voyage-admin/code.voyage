@@ -209,8 +209,21 @@ export async function startServer(opts: ServerOptions = {}): Promise<http.Server
     }
   });
 
-  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
-  const urlStr = `http://localhost:${port}`;
+  // listen; if the port is taken (e.g. another voyage engine), fall back to the next free one
+  let bound = port;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const onErr = (e: NodeJS.ErrnoException) => { server.off('listening', onOk); resolve(e.code === 'EADDRINUSE' ? false : Promise.reject(e) as never); };
+      const onOk = () => { server.off('error', onErr); resolve(true); };
+      server.once('error', onErr);
+      server.once('listening', onOk);
+      server.listen(bound, '127.0.0.1');
+    });
+    if (ok) break;
+    console.log(`  port ${bound} is in use — trying ${bound + 1}`);
+    bound++;
+  }
+  const urlStr = `http://localhost:${bound}`;
   console.log(`\n  ⛵ CODE.VOYAGE  ▸ ${urlStr}${viewerDir ? '' : '  (viewer not built — use pnpm dev for the UI)'}\n`);
   if (opts.root) {
     console.log(`  charting ${path.resolve(opts.root)} ...`);

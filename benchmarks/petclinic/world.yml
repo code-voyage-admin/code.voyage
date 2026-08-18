@@ -1,0 +1,71 @@
+# World-level ground truth: which buildings must exist, what kind they are and
+# where they live. Building names are matched against the service id / compose
+# name (case-insensitive, `-` and `_` ignored) or the display name.
+#
+# PetClinic World
+# ├── API Gateway              (entrance)
+# ├── Customers Service        (core business)
+# ├── Visits Service           (core business)
+# ├── Vets Service             (core business)
+# ├── GenAI Service
+# ├── Config Server            (Infrastructure District)
+# └── Discovery Server         (Infrastructure District)
+buildings:
+  - name: api-gateway
+    kind: gateway
+    district: Infrastructure
+    entrance: true # a gateway with inbound doors and outbound routes to the business services
+  - name: customers-service
+    kind: backend
+    districtNot: [Infrastructure, Frontend]
+  - name: visits-service
+    kind: backend
+    districtNot: [Infrastructure, Frontend]
+  - name: vets-service
+    kind: backend
+    districtNot: [Infrastructure, Frontend]
+  - name: genai-service
+    kind: backend
+  - name: config-server
+    district: Infrastructure
+  - name: discovery-server
+    district: Infrastructure
+  - name: customers-service-db
+    kind: database
+    sameDistrictAs: customers-service
+  - name: visits-service-db
+    kind: database
+    sameDistrictAs: visits-service
+  - name: vets-service-db
+    kind: database
+    sameDistrictAs: vets-service
+# Observability tooling from docker-compose is not a building in V0.1/V0.2 (reserved for Live Voyage).
+notBuildings: [grafana-server, prometheus-server, tracing-server, zipkin]
+# Roads that must exist (building level). `min` = minimum confidence.
+roads:
+  - { from: api-gateway, to: customers-service, protocol: REST }
+  - { from: api-gateway, to: visits-service, protocol: REST }
+  - { from: api-gateway, to: vets-service, protocol: REST }
+  - { from: api-gateway, to: genai-service, protocol: REST }
+  - { from: customers-service, to: customers-service-db, protocol: DB }
+  - { from: visits-service, to: visits-service-db, protocol: DB }
+  - { from: vets-service, to: vets-service-db, protocol: DB }
+  # infrastructure relations: every Spring service bootstraps from Config and registers with Discovery
+  - { from: customers-service, to: config-server }
+  - { from: customers-service, to: discovery-server }
+  - { from: visits-service, to: config-server }
+  - { from: visits-service, to: discovery-server }
+  - { from: vets-service, to: config-server }
+  - { from: vets-service, to: discovery-server }
+  - { from: api-gateway, to: config-server }
+  - { from: api-gateway, to: discovery-server }
+# Roads that must NOT exist: business services never talk to each other directly in PetClinic.
+falseRoads:
+  - { from: customers-service, to: visits-service }
+  - { from: customers-service, to: vets-service }
+  - { from: visits-service, to: customers-service }
+  - { from: visits-service, to: vets-service }
+  - { from: vets-service, to: customers-service }
+  - { from: vets-service, to: visits-service }
+  - { from: config-server, to: customers-service }
+  - { from: discovery-server, to: customers-service }

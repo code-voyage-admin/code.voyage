@@ -241,7 +241,7 @@ export function mapWorld(graph: KnowledgeGraph): World {
   };
 
   const world: World = {
-    version: '0.1',
+    version: '0.2',
     name: graph.system.name,
     generatedAt: new Date().toISOString(),
     bounds,

@@ -327,7 +327,7 @@ export function resolveConnections(g: GraphBuilder, ctx: AnalysisContext) {
         const t = g.getNode(e.to)!;
         tableNodes.set(t.name.toLowerCase(), t);
       }
-      const touched = new Map<string, { node: GraphNode; ops: Set<string>; sources: { file: string; line: number }[] }>();
+      const touched = new Map<string, { node: GraphNode; ops: Set<string>; sources: { file: string; line: number; fnId?: string; op?: string }[] }>();
       // explicit table names (snake_case from __tablename__/@Table/SQL) first, then model names (PascalCase) that may map onto them
       const orderedTables = [...s.tables].sort((a, b) => Number(/^[A-Z]/.test(a.name)) - Number(/^[A-Z]/.test(b.name)));
       for (const t of orderedTables) {
@@ -340,7 +340,7 @@ export function resolveConnections(g: GraphBuilder, ctx: AnalysisContext) {
         }
         const rec = touched.get(node.id) ?? { node, ops: new Set(), sources: [] };
         rec.ops.add(t.op);
-        if (rec.sources.length < 5) rec.sources.push({ file: t.file, line: t.line });
+        if (rec.sources.length < 12 || t.fnId) rec.sources.push({ file: t.file, line: t.line, fnId: t.fnId, op: t.op });
         touched.set(node.id, rec);
       }
       for (const rec of touched.values()) {
