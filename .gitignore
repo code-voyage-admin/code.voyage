@@ -3,3 +3,8 @@ dist
 .voyage
 *.log
 .DS_Store
+
+# external sample repositories (cloned by `pnpm sample:petclinic`)
+examples/spring-petclinic-microservices
+# local session logs
+.omx

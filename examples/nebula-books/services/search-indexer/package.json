@@ -1,0 +1,1 @@
+{ "name": "search-indexer", "version": "1.0.0", "description": "Keeps the search index in sync with orders and books", "dependencies": { "kafkajs": "^2.2.4", "@elastic/elasticsearch": "^8.13.0", "@nebula/shared": "workspace:*" } }

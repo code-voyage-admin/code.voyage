@@ -12,7 +12,9 @@
     "test": "pnpm --filter @code-voyage/engine test",
     "dev:engine": "pnpm --filter @code-voyage/engine exec tsx src/cli.ts serve",
     "predemo": "pnpm build",
-    "demo:sample": "node packages/engine/dist/cli.js serve examples/sample-world --open"
+    "sample:petclinic": "git clone --depth 1 https://github.com/spring-petclinic/spring-petclinic-microservices examples/spring-petclinic-microservices",
+    "demo:petclinic": "node packages/engine/dist/cli.js serve examples/spring-petclinic-microservices --open",
+    "demo:nebula": "node packages/engine/dist/cli.js serve examples/nebula-books --open"
   },
   "packageManager": "pnpm@10.33.0",
   "pnpm": {

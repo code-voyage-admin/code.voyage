@@ -116,8 +116,8 @@ export function resolveConnections(g: GraphBuilder, ctx: AnalysisContext) {
     for (const call of s.httpCalls) {
       const parsed = parseUrl(call.url);
       let target: GraphNode | undefined;
-      let evidence = 'ast';
-      let confidence = 0.9;
+      let evidence = call.evidence ?? 'ast';
+      let confidence = call.evidence === 'config' ? 0.75 : 0.9;
       let protocol: Protocol = 'REST';
       if (parsed.scheme === 'ws' || parsed.scheme === 'wss') protocol = 'WEBSOCKET';
       if (parsed.scheme === 'grpc' || (s.capabilities.has('grpc') && parsed.path === '' && !parsed.scheme)) protocol = 'GRPC';
@@ -328,7 +328,9 @@ export function resolveConnections(g: GraphBuilder, ctx: AnalysisContext) {
         tableNodes.set(t.name.toLowerCase(), t);
       }
       const touched = new Map<string, { node: GraphNode; ops: Set<string>; sources: { file: string; line: number }[] }>();
-      for (const t of s.tables) {
+      // explicit table names (snake_case from __tablename__/@Table/SQL) first, then model names (PascalCase) that may map onto them
+      const orderedTables = [...s.tables].sort((a, b) => Number(/^[A-Z]/.test(a.name)) - Number(/^[A-Z]/.test(b.name)));
+      for (const t of orderedTables) {
         let node = [...tableNodes.entries()].find(([n]) => tableMatches(n, t.name))?.[1];
         if (!node) {
           if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(t.name) || t.name.length > 40) continue;

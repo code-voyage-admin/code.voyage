@@ -101,6 +101,36 @@ export function infraKind(t: InfraTech): InfraCandidate['kind'] | undefined {
   }
 }
 
+/** Match a compose service (name/image) to a source directory in the repo. */
+function findSourceDirFor(root: string, name: string, image: string): string | undefined {
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const wanted = new Set([norm(name), norm(image.split('/').pop()!.split(':')[0])]);
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return undefined;
+  }
+  const dirs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !IGNORED_DIRS.has(e.name)).map((e) => e.name);
+  const nested = dirs.flatMap((d) => (SERVICE_PARENTS.includes(d) ? (fs.readdirSync(path.join(root, d), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${d}/${e.name}`)) : []));
+  const all = [...dirs, ...nested];
+  const exact = all.find((d) => wanted.has(norm(path.basename(d))));
+  if (exact) return exact;
+  const suffix = all.find((d) => [...wanted].some((w) => w.length >= 5 && (norm(path.basename(d)).endsWith(w) || w.endsWith(norm(path.basename(d))))));
+  if (suffix && hasManifest(path.join(root, suffix)).length) return suffix;
+  return undefined;
+}
+
+/** Modules declared by a root build file: Maven <modules>, Gradle settings include(...), pnpm-workspace, lerna. */
+function listBuildModules(root: string): string[] {
+  const out: string[] = [];
+  const pom = readText(path.join(root, 'pom.xml'));
+  if (pom) for (const m of pom.matchAll(/<module>\s*([^<\s]+)\s*<\/module>/g)) out.push(toPosix(path.normalize(m[1])));
+  const settings = readText(path.join(root, 'settings.gradle')) || readText(path.join(root, 'settings.gradle.kts'));
+  if (settings) for (const m of settings.matchAll(/include\s*\(?\s*['"]:?([^'"]+)['"]/g)) out.push(m[1].replace(/:/g, '/'));
+  return out.filter((m) => m && m !== '.' && !m.startsWith('..'));
+}
+
 function hasManifest(dirAbs: string): string[] {
   const found: string[] = [];
   let entries: string[] = [];
@@ -253,14 +283,37 @@ export function discoverServices(root: string, extraIgnore: string[] = []): Disc
         infra.push({ id: slugify(name), name, tech, kind, image, env, dependsOn });
       } else if (tech === 'zookeeper') {
         // support process, not a building
+      } else if (/prometheus|grafana|zipkin|jaeger|kibana|loki|tempo|otel|opentelemetry|collector|cadvisor|node-exporter/.test(image.toLowerCase()) || /prometheus|grafana|zipkin|jaeger|tracing|kibana|loki|tempo/.test(name.toLowerCase())) {
+        notes.push(`compose service "${name}" (${image}) is observability tooling — reserved for Live Voyage, not shown`);
       } else {
-        // an unknown prebuilt image: treat as an external-ish service container
-        infra.push({ id: slugify(name), name, tech: 'unknown', kind: 'gateway', image, env, dependsOn });
-        notes.push(`compose service "${name}" uses image ${image} (unclassified) — shown as gateway/other`);
+        // a prebuilt image: does it correspond to a source directory in this repo? (e.g. image foo/customers-service ↔ spring-petclinic-customers-service/)
+        const dir = findSourceDirFor(root, name, image);
+        if (dir) {
+          const dirAbs = path.join(root, dir);
+          services.set(dir, { id: slugify(name), name, dir, manifests: hasManifest(dirAbs), languages: detectLanguages(dirAbs), compose: { serviceName: name, image, env, dependsOn, ports }, ...readDeps(dirAbs) });
+          composeByDir.set(dir, name);
+        } else {
+          // an unknown prebuilt image: treat as an external-ish service container
+          infra.push({ id: slugify(name), name, tech: 'unknown', kind: 'gateway', image, env, dependsOn });
+          notes.push(`compose service "${name}" uses image ${image} (unclassified) — shown as gateway/other`);
+        }
       }
     }
   }
   if (compose.file) notes.push(`compose: ${compose.file} (${Object.keys(compose.services).length} services)`);
+
+  // Maven / Gradle multi-module builds, pnpm/lerna workspaces: every top-level module with its own manifest is a service
+  const rootModules = listBuildModules(root);
+  for (const rel of rootModules) {
+    if (services.has(rel) || [...services.keys()].some((k) => k && rel.startsWith(k + '/'))) continue;
+    const dirAbs = path.join(root, rel);
+    if (!exists(dirAbs)) continue;
+    const manifests = hasManifest(dirAbs);
+    const langs = detectLanguages(dirAbs);
+    if (manifests.length === 0 && langs.length === 0) continue;
+    const name = path.basename(rel);
+    services.set(rel, { id: slugify(name), name, dir: rel, manifests, languages: langs, ...readDeps(dirAbs) });
+  }
 
   // Monorepo folder conventions
   for (const parent of SERVICE_PARENTS) {
@@ -327,6 +380,14 @@ export function discoverServices(root: string, extraIgnore: string[] = []): Disc
         ...rootDeps,
       });
       notes.push('single-service repository (root)');
+    }
+  }
+
+  // Observability tooling (grafana/prometheus/zipkin… containers built from a Dockerfile only) is Live Voyage material — not buildings
+  for (const [dir, svc] of [...services]) {
+    if (/prometheus|grafana|zipkin|jaeger|tracing|kibana|loki|tempo|otel/.test(svc.name.toLowerCase()) && svc.languages.length === 0) {
+      services.delete(dir);
+      notes.push(`compose service "${svc.name}" is observability tooling — reserved for Live Voyage, not shown`);
     }
   }
 

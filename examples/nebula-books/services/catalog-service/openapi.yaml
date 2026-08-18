@@ -1,0 +1,20 @@
+openapi: 3.0.0
+info: { title: Catalog API, version: 1.2.0 }
+paths:
+  /books:
+    get:
+      summary: List books
+      responses: { '200': { content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Book' } } } } } }
+    post:
+      summary: Add a book
+      operationId: addBook
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/CreateBookRequest' } } } }
+      responses: { '201': { content: { application/json: { schema: { $ref: '#/components/schemas/Book' } } } } }
+  /books/{id}:
+    get:
+      summary: Get a book
+      responses: { '200': { content: { application/json: { schema: { $ref: '#/components/schemas/Book' } } } } }
+components:
+  schemas:
+    CreateBookRequest: { type: object, properties: { isbn: {type: string}, title: {type: string}, authorId: {type: string}, price: {type: integer}, currency: {type: string} } }
+    Book: { type: object, properties: { id: {type: string}, isbn: {type: string}, title: {type: string}, authorId: {type: string}, price: {type: integer}, currency: {type: string} } }

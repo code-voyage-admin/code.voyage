@@ -1,0 +1,79 @@
+services:
+  api-gateway:
+    build: ./services/api-gateway
+    ports: ["8080:8080"]
+    environment:
+      CATALOG_SERVICE_URL: http://catalog-service:8081
+      ORDER_SERVICE_URL: http://order-service:8082
+      REVIEW_SERVICE_URL: http://review-service:8085
+    depends_on: [catalog-service, order-service, review-service]
+  catalog-service:
+    build: ./services/catalog-service
+    environment:
+      PORT: 8081
+      DATABASE_URL: postgres://nebula:secret@catalog-db:5432/catalog
+      REDIS_URL: redis://redis:6379
+    depends_on: [catalog-db]
+  order-service:
+    build: ./services/order-service
+    environment:
+      PORT: 8082
+      DATABASE_URL: postgres://nebula:secret@order-db:5432/orders
+      KAFKA_BROKERS: kafka:9092
+      INVENTORY_SERVICE_URL: http://inventory-service:8083
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    depends_on: [order-db, kafka, inventory-service]
+  inventory-service:
+    build: ./services/inventory-service
+    environment:
+      DATABASE_URL: postgres://nebula:secret@inventory-db:5432/inventory
+      KAFKA_BROKERS: kafka:9092
+  shipping-service:
+    build: ./services/shipping-service
+    environment:
+      DATABASE_URL: postgresql://nebula:secret@shipping-db:5432/shipping
+      KAFKA_BROKERS: kafka:9092
+      CARRIER_API_KEY: changeme
+  review-service:
+    build: ./services/review-service
+    environment:
+      PORT: 8085
+      DATABASE_URL: postgres://nebula:secret@review-db:5432/reviews
+      CATALOG_SERVICE_URL: http://catalog-service:8081
+  notification-worker:
+    build: ./services/notification-worker
+    environment:
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      SENDGRID_API_KEY: changeme
+    depends_on: [rabbitmq]
+  search-indexer:
+    build: ./services/search-indexer
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      ELASTIC_URL: http://elasticsearch:9200
+    depends_on: [kafka, elasticsearch]
+  storefront:
+    build: ./services/storefront
+    ports: ["3000:3000"]
+    environment:
+      VITE_API_URL: http://api-gateway:8080
+  old-coupon-service:
+    build: ./services/old-coupon-service
+  catalog-db:
+    image: postgres:16
+  order-db:
+    image: postgres:16
+  inventory-db:
+    image: postgres:16
+  shipping-db:
+    image: postgres:16
+  review-db:
+    image: postgres:16
+  kafka:
+    image: bitnami/kafka:3.7
+  rabbitmq:
+    image: rabbitmq:3-management
+  redis:
+    image: redis:7
+  elasticsearch:
+    image: elasticsearch:8.13.0
