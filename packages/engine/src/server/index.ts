@@ -127,6 +127,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<http.Server
         }
         return res.end();
       }
+      if (p === '/api/ask' && req.method === 'POST') {
+        if (!state.graph || !state.world) return json(res, 404, { error: 'no world loaded' });
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        let question = '';
+        try { question = String(JSON.parse(body).question ?? ''); } catch { /* ignore */ }
+        if (!question) return json(res, 400, { error: 'question required' });
+        try {
+          const { askWorld } = await import('../voyage/ask.js');
+          return json(res, 200, await askWorld(state.graph, state.world, question));
+        } catch (e) {
+          return json(res, 200, { error: (e as Error).message });
+        }
+      }
       if (p === '/api/source' || p === '/api/doc') {
         if (!state.root) return json(res, 404, { error: 'no repository loaded' });
         const file = url.searchParams.get('file') ?? '';

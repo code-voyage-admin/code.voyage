@@ -1,4 +1,4 @@
-# ⛵ Code.Voyage v0.1 — *Your software is a world. Go explore it.*
+# ⛵ Code.Voyage v0.2 — *Your software is a world. Go explore it. Follow the journey.*
 
 Code.Voyage turns a real software repository into an explorable, Minecraft-like 3D world:
 **Districts** (business domains) → **Buildings** (services) → **Floors** (modules) → **Rooms** (classes / files) → **Machines** (functions) → **Source code**.
@@ -62,6 +62,19 @@ Also: **Control Room** (env / config with secrets masked), **Cargo Bay** (data o
 
 Explicitly **not** in v0.1 (that is the future **Live Voyage** layer): runtime traffic, OpenTelemetry, metrics, logs, replay, root-cause analysis, deployments.
 
+## V0.2 — Follow the Flow
+
+V0.1 answered *what does my software look like?* V0.2 answers **how does something move through my software?**
+
+* **Voyage Engine** (`packages/engine/src/voyage/voyage-builder.ts`) — from every entry point (door / message consumer) it follows the call graph, cross-service routes, shipments (Kafka/RabbitMQ) and storage to build a **Voyage**: ordered **stops** (function, door, shipment, storage, external), each with transport, input/output objects, fields created / changed / carried / read, DB writes/reads, source location, **evidence** and **confidence** (● confirmed · ◐ likely · ○ inferred · ? unknown). Deterministic; AI never invents architecture.
+* **Cargo & Field Evolution** — the TS analyzer records per-function data-flow facts (param/return types, object-literal keys, `x.y = …` assignments with literal values, property reads). The voyage turns them into a **Journey Passport**: for every field — origin, where it was created / changed / stored (`payments.customer_id`), and where it travelled. Values are **example data** (synthetic / schema-based) and labelled as such; secrets are masked.
+* **Voyage Player** — ▶ Start Voyage: the world dims, a glowing **Cargo** travels the routes with the camera following (drag to take control), pausing at every stop with a **Step card** (input/output, generated/changed, storage, calls, source, *Why is this here?* evidence). Play / pause / prev / next / restart / speed 0.5–4x / jump to stop; ends with **✓ VOYAGE COMPLETE** (stops, routes, objects changed, fields created, database writes).
+* **Suggested Voyages** — meaningful business flows are named from endpoints / OpenAPI (`POST /payments` → *Create Payment*, `POST /payments/{id}/capture` → *Capture Payment*, consumers → *On payment.created → Ledger Service*) and listed in the World Map, the Travel Guide and on doors.
+* **Navigation** — **Teleport** (`/` or ⌘K) now includes voyages and fields; **Mini-map** (top right: districts, buildings, YOU, live voyage route — click to fly); **World Layers** (`L`: services / APIs / databases / queues / externals / routes / labels + Architecture / Data / API / Documentation views).
+* **Ask the World** (`A`) — spatial Q&A: *Where is paymentId created?* · *What uses Risk Engine?* · *What happens after POST /payments?* · *Where is Payment stored?* · *What connects Payment Service and Ledger Service?* · *Why is Old Refund Service isolated?* · *Where is the architecture document for Payment Service?* Answers teleport, highlight and show evidence. Deterministic rules first; optional Claude fallback via `/api/ask` (only a secret-free world summary is sent — never code, config values or example data).
+
+Not in V0.2 (reserved for **Live Voyage**): OpenTelemetry, real traffic, production data, metrics, incidents.
+
 ## Repository layout
 
 ```
@@ -79,7 +92,7 @@ voyage serve [repo] [--port 4173] [--ai] [--open]         local server + viewer 
 voyage summary <repo>                                    text summary only (districts, buildings, routes)
 ```
 
-`pnpm test` runs 54 regression checks against the demo repository.
+`pnpm test` runs 70 regression checks (structure, routes, storage, blueprints, voyages) against the demo repository.
 
 ## `voyage.yml` (optional, at the repo root; `codecraft.yml` is still accepted)
 

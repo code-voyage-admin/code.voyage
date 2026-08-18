@@ -1,6 +1,9 @@
-import type { Building, District, GraphEdge, GraphNode, KnowledgeGraph, Road, World } from './types';
+import type { Building, District, GraphEdge, GraphNode, KnowledgeGraph, Road, Voyage, World } from './types';
 
-export type SelKind = 'building' | 'road' | 'district' | 'floor' | 'room' | 'machine' | 'door' | 'hall' | 'topic' | 'blueprint' | 'controlroom' | 'object' | 'column';
+export type SelKind = 'building' | 'road' | 'district' | 'floor' | 'room' | 'machine' | 'door' | 'hall' | 'topic' | 'blueprint' | 'controlroom' | 'object' | 'column' | 'voyage' | 'field';
+
+export interface Layers { services: boolean; apis: boolean; databases: boolean; queues: boolean; externals: boolean; routes: boolean; labels: boolean; docs: boolean }
+export const DEFAULT_LAYERS: Layers = { services: true, apis: true, databases: true, queues: true, externals: true, routes: true, labels: true, docs: false };
 export interface Selection {
   kind: SelKind;
   id: string; // world-level id (building id, road id, floor id, room id, machine id, door id, hall id, topic id, bp id, obj id) or 'controlroom:<buildingId>'
@@ -21,11 +24,20 @@ class Store {
   /** building currently entered (interior view) */
   inside?: Building;
   interiorFloor = 0;
+  /** V0.2 voyage player state */
+  voyage?: Voyage;
+  voyageStep = -1; // -1 = not started
+  playing = false;
+  speed = 1;
+  follow = true;
+  voyageDone = false;
+  fieldFocus?: string; // field name highlighted in the passport
+  layers: Layers = { ...DEFAULT_LAYERS };
   private listeners = new Map<string, Set<Listener>>();
   private nodeIndex = new Map<string, GraphNode>();
   private edgeIndex = new Map<string, GraphEdge>();
 
-  on(ev: 'world' | 'selection' | 'hover' | 'mode' | 'inside', fn: Listener) {
+  on(ev: 'world' | 'selection' | 'hover' | 'mode' | 'inside' | 'voyage' | 'layers', fn: Listener) {
     (this.listeners.get(ev) ?? this.listeners.set(ev, new Set()).get(ev)!).add(fn);
     return () => this.listeners.get(ev)?.delete(fn);
   }
@@ -43,6 +55,11 @@ class Store {
     for (const e of graph.edges) this.edgeIndex.set(e.id, e);
     this.selection = undefined;
     this.inside = undefined;
+    this.voyage = undefined;
+    this.voyageStep = -1;
+    this.playing = false;
+    this.voyageDone = false;
+    this.fieldFocus = undefined;
     this.emit('world');
   }
   node(id: string) {
@@ -84,6 +101,37 @@ class Store {
     this.inside = b;
     this.interiorFloor = floor;
     this.emit('inside');
+  }
+  voyageById(id: string): Voyage | undefined {
+    return this.world?.voyages.find((v) => v.id === id);
+  }
+  /** Select a voyage (not started). */
+  setVoyage(v?: Voyage) {
+    this.voyage = v;
+    this.voyageStep = -1;
+    this.playing = false;
+    this.voyageDone = false;
+    this.fieldFocus = undefined;
+    this.emit('voyage');
+  }
+  setVoyageStep(i: number, playing = this.playing) {
+    this.voyageStep = i;
+    this.playing = playing;
+    this.voyageDone = false;
+    this.emit('voyage');
+  }
+  setPlaying(p: boolean) {
+    this.playing = p;
+    this.emit('voyage');
+  }
+  setDone() {
+    this.playing = false;
+    this.voyageDone = true;
+    this.emit('voyage');
+  }
+  setLayers(l: Partial<Layers>) {
+    this.layers = { ...this.layers, ...l };
+    this.emit('layers');
   }
   /** Locate an interior element: returns building + floor index */
   locate(kind: SelKind, id: string): { building: Building; floor: number } | undefined {

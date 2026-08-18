@@ -7,10 +7,13 @@ const KIND_ICON: Record<string, string> = { backend: '🏢', engine: '🏭', wor
 export class Navigator {
   private el = document.getElementById('nav-tree')!;
   private collapsed = new Set<string>();
+  showAllVoyages = false;
+  onVoyage?: (id: string) => void;
   constructor(private actions: InspectorActions) {
     store.on('world', () => this.render());
     store.on('selection', () => this.syncSelection());
     store.on('inside', () => this.render());
+    store.on('voyage', () => this.render());
     this.el.addEventListener('click', (e) => this.onClick(e));
   }
 
@@ -29,6 +32,15 @@ export class Navigator {
     if (!row) return;
     const kind = row.dataset.kind as Selection['kind'] | 'overview' | 'floorgo';
     const id = row.dataset.id!;
+    if ((kind as string) === 'voyages-toggle') {
+      this.showAllVoyages = !this.showAllVoyages;
+      this.render();
+      return;
+    }
+    if ((kind as string) === 'voyage') {
+      this.onVoyage?.(id);
+      return;
+    }
     if (kind === 'overview') {
       this.actions.select(undefined as any);
       this.actions.exit();
@@ -104,6 +116,16 @@ export class Navigator {
       this.el.innerHTML = html;
       this.syncSelection();
       return;
+    }
+    // V0.2: voyages
+    const sug = w.voyages.filter((v) => v.suggested);
+    const showAll = this.collapsed.has('voyages-all') ? false : this.showAllVoyages;
+    const list = showAll ? w.voyages : sug;
+    if (w.voyages.length) {
+      html += `<li data-key="voyages" class="${this.collapsed.has('voyages') ? 'collapsed' : ''}"><div class="row"><span class="caret">${this.collapsed.has('voyages') ? '▸' : '▾'}</span><span class="ico">⛵</span><span class="name"><b>Voyages</b></span><span class="count">${w.voyages.length}</span></div><ul>`;
+      for (const v of list) html += `<li><div class="row voyage-row ${store.voyage?.id === v.id ? 'selected' : ''}" data-kind="voyage" data-id="${v.id}" title="${esc(v.description)}"><span class="caret"></span><span class="ico">${v.icon}</span><span class="name">${esc(v.name)}</span><span class="count">${v.stats.stops}</span></div></li>`;
+      if (w.voyages.length > sug.length) html += `<li><div class="row" data-kind="voyages-toggle" data-id="x"><span class="caret"></span><span class="ico"></span><span class="name muted">${showAll ? 'show suggested only' : `show all ${w.voyages.length} voyages`}</span></div></li>`;
+      html += `</ul></li>`;
     }
     for (const d of w.districts) {
       const key = `d:${d.id}`;

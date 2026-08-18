@@ -139,6 +139,7 @@ export interface World {
   districts: District[];
   buildings: Building[];
   roads: Road[];
+  voyages: Voyage[];
   stats: {
     districts: number;
     buildings: number;
@@ -146,4 +147,85 @@ export interface World {
     isolated: number;
     externals: number;
   };
+}
+
+// ====================================================================== V0.2 — Voyages
+export type VoyageStepKind = 'entry' | 'call' | 'http' | 'message' | 'consume' | 'db' | 'external' | 'exit';
+export type ConfidenceLabel = 'confirmed' | 'likely' | 'inferred' | 'unknown';
+
+export interface VoyageTransport {
+  type: RoadType | 'internal';
+  protocol: string;
+  label: string; // "POST /risk/check", "publish payment.created", "calls", "WRITE payments"
+  roadId?: string;
+  method?: string;
+  endpoint?: string;
+  topic?: string;
+}
+export interface Evidence {
+  kind: 'ast' | 'openapi' | 'schema' | 'env' | 'compose' | 'sdk' | 'import' | 'inferred' | 'ai';
+  text: string;
+  source?: { file: string; line?: number; endLine?: number };
+}
+export interface VoyageStep {
+  index: number;
+  parent: number | null; // step this one departs from
+  kind: VoyageStepKind;
+  title: string; // "Payment Service"
+  operation: string; // "PaymentService.createPayment()", "WRITE payments", "publish payment.created"
+  buildingId: string;
+  nodeId: string; // function / endpoint / table / topic / building node
+  machineId?: string;
+  roomName?: string;
+  floorIndex?: number;
+  transport?: VoyageTransport;
+  input?: string;
+  output?: string;
+  fieldsCreated: string[];
+  fieldsChanged: string[];
+  fieldsRead: string[];
+  writes: { table: string; columns: string[] }[];
+  reads: { table: string }[];
+  calls: string[]; // names of things this step calls (for the card)
+  source?: { file: string; line?: number; endLine?: number };
+  evidence: Evidence[];
+  confidence: number;
+  confidenceLabel: ConfidenceLabel;
+}
+export interface VoyageFieldEvent {
+  step: number;
+  kind: 'input' | 'created' | 'changed' | 'read' | 'stored' | 'passed';
+  detail?: string; // e.g. "payments.customer_id", "null → AUTHORIZED"
+  value?: string;
+}
+export interface VoyageField {
+  name: string;
+  origin: 'input' | 'generated' | 'stored';
+  exampleValue: string;
+  events: VoyageFieldEvent[];
+  buildingIds: string[]; // where it travelled
+}
+export interface VoyageObject {
+  name: string;
+  nodeId?: string;
+  fields: string[];
+  firstStep: number;
+}
+export interface Voyage {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  origin: { kind: 'endpoint' | 'topic' | 'job' | 'function'; label: string; buildingId: string; nodeId: string };
+  destination: string;
+  steps: VoyageStep[];
+  objects: VoyageObject[];
+  fields: VoyageField[];
+  buildingIds: string[];
+  roadIds: string[];
+  confidence: number;
+  confidenceLabel: ConfidenceLabel;
+  stats: { stops: number; routes: number; objectsChanged: number; fieldsCreated: number; dbWrites: number; dbReads: number; services: number };
+  suggested: boolean;
+  dataNote: string; // "Example data — values are synthetic / from schema examples, never production data"
 }

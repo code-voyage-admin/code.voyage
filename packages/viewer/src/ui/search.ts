@@ -46,6 +46,9 @@ export class Search {
     if (!w) return;
     const add = (e: Omit<Entry, 'text'>) => this.index.push({ ...e, text: `${e.name} ${e.ctx}`.toLowerCase() });
     for (const d of w.districts) add({ kind: 'district', id: d.id, name: d.name, ctx: 'district' });
+    for (const v of w.voyages) add({ kind: 'voyage', id: v.id, name: v.name, ctx: `voyage ${v.origin.label} ${v.destination}` });
+    const seenFields = new Set<string>();
+    for (const v of w.voyages) for (const f of v.fields) if (!seenFields.has(f.name)) { seenFields.add(f.name); add({ kind: 'field', id: `${v.id}|${f.name}`, name: f.name, ctx: `field · cargo attribute · ${v.name}` }); }
     for (const b of w.buildings) {
       add({ kind: 'building', id: b.id, name: b.name, ctx: `${b.kind} ${b.rawName} ${b.domain ?? ''} ${b.path ?? ''}` });
       for (const d of b.doors) add({ kind: 'door', id: d.id, buildingId: b.id, name: `${d.method} ${d.path}`, ctx: `endpoint ${b.name}` });
@@ -83,7 +86,7 @@ export class Search {
           else return null;
         }
         // prefer higher-level entities on ties
-        score += ({ district: 6, building: 5, door: 4, hall: 4, topic: 4, floor: 3, room: 2, object: 2, machine: 1, column: 1, blueprint: 2, controlroom: 1 } as Record<string, number>)[e.kind] ?? 0;
+        score += ({ voyage: 7, district: 6, building: 5, door: 4, hall: 4, topic: 4, floor: 3, room: 2, object: 2, machine: 1, column: 1, blueprint: 2, controlroom: 1, field: 2 } as Record<string, number>)[e.kind] ?? 0;
         return { e, score };
       })
       .filter((x): x is { e: Entry; score: number } => !!x)
@@ -96,16 +99,19 @@ export class Search {
   }
   private paint() {
     if (!this.current.length) { this.results.innerHTML = '<div class="sr-item"><span class="muted">No matches</span></div>'; this.results.classList.remove('hidden'); return; }
-    this.results.innerHTML = this.current.map((e, i) => `<div class="sr-item ${i === this.active ? 'active' : ''}" data-i="${i}"><span class="sr-kind">${e.kind}</span><span class="sr-name">${esc(e.name)}</span><span class="sr-ctx">${esc(e.ctx.split(' ').slice(0, 4).join(' '))}</span></div>`).join('');
+    this.results.innerHTML = `<div class="sr-item static" style="cursor:default"><span class="sr-kind">TELEPORT</span><span class="sr-ctx">↵ to fly there · ↑↓ to choose</span></div>` + this.current.map((e, i) => `<div class="sr-item ${i === this.active ? 'active' : ''}" data-i="${i}"><span class="sr-kind">${e.kind}</span><span class="sr-name">${esc(e.name)}</span><span class="sr-ctx">${esc(e.ctx.split(' ').slice(0, 4).join(' '))}</span></div>`).join('');
     this.results.classList.remove('hidden');
-    this.results.querySelectorAll('.sr-item').forEach((el) => el.addEventListener('click', () => this.go(this.current[Number((el as HTMLElement).dataset.i)])));
+    this.results.querySelectorAll('.sr-item[data-i]').forEach((el) => el.addEventListener('click', () => this.go(this.current[Number((el as HTMLElement).dataset.i)])));
   }
   private hide() {
     this.results.classList.add('hidden');
   }
+  onVoyage?: (id: string, field?: string) => void;
   private go(e: Entry) {
     this.hide();
     this.input.blur();
+    if (e.kind === 'voyage') { this.onVoyage?.(e.id); return; }
+    if (e.kind === 'field') { const [vid, fname] = e.id.split('|'); this.onVoyage?.(vid, fname); return; }
     if (e.kind === 'district') { this.actions.exit(); this.actions.select({ kind: 'district', id: e.id }); this.actions.focusDistrict(e.id); return; }
     if (e.kind === 'building') { this.actions.exit(); this.actions.select({ kind: 'building', id: e.id }); this.actions.focusBuilding(e.id); return; }
     if (e.kind === 'door') { this.actions.exit(); this.actions.select({ kind: 'door', id: e.id, buildingId: e.buildingId }); this.actions.focusBuilding(e.buildingId!); return; }

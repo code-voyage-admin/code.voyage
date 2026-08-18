@@ -119,5 +119,27 @@ check('no overlapping buildings inside a district', (() => {
   return true;
 })());
 
+console.log('\nV0.2 Voyages (Follow the Flow)');
+const voyages = w.voyages;
+check('voyages are generated', voyages.length >= 10, voyages.length);
+const cp = voyages.find((v) => v.name === 'Create Payment');
+check('Create Payment voyage exists (from POST /payments)', !!cp && cp.origin.label === 'POST /payments', cp?.origin);
+check('Create Payment has 15+ stops across 5+ buildings', !!cp && cp.steps.length >= 15 && cp.stats.services >= 5, cp?.stats);
+const stopTitles = cp?.steps.map((s) => s.title) ?? [];
+check('…visits Risk Engine, Kafka, Ledger Service, Ledger DB, Payment DB', ['Risk Engine', 'Kafka', 'Ledger Service', 'Ledger DB', 'Payment DB'].every((t) => stopTitles.includes(t)), stopTitles);
+check('…crosses an external bridge (Sanctions List)', cp?.steps.some((s) => s.kind === 'external'));
+check('…has DB write steps with table columns', !!cp && cp.steps.some((s) => s.kind === 'db' && s.writes.some((x) => x.table === 'payments' && x.columns.includes('customer_id'))));
+const idField = cp?.fields.find((f) => f.name === 'id');
+check('field id is created in PaymentService.createPayment()', !!idField && idField.events.some((e) => e.kind === 'created' && cp!.steps[e.step].operation === 'PaymentService.createPayment()'), idField?.events);
+check('field id is stored in payments.id and ledger_entries.id', !!idField && ['payments.id', 'ledger_entries.id'].every((d) => idField.events.some((e) => e.kind === 'stored' && e.detail === d)));
+check('status literal value captured (AUTHORIZED)', cp?.fields.find((f) => f.name === 'status')?.exampleValue === 'AUTHORIZED', cp?.fields.find((f) => f.name === 'status'));
+check('input fields come from OpenAPI schema (amount, currency)', ['amount', 'currency'].every((n) => cp?.fields.some((f) => f.name === n && f.origin === 'input')));
+check('every step has evidence and a confidence in (0,1]', !!cp && cp.steps.every((s) => s.evidence.length > 0 && s.confidence > 0 && s.confidence <= 1));
+check('voyage confidence label is confirmed/likely', !!cp && ['confirmed', 'likely'].includes(cp.confidenceLabel), cp?.confidence);
+check('a message-consumer voyage exists (On payment.created → Ledger Service)', voyages.some((v) => v.origin.kind === 'topic' && /payment\.created/.test(v.name)));
+check('suggested voyages are marked (>= 4)', voyages.filter((v) => v.suggested).length >= 4);
+check('example data note is present', !!cp?.dataNote && /never production/i.test(cp.dataNote));
+check('steps reference world buildings/machines', !!cp && cp.steps.every((s) => w.buildings.some((b) => b.id === s.buildingId)) && cp.steps.filter((s) => s.machineId).length >= 8);
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

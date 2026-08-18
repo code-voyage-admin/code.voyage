@@ -30,6 +30,11 @@ export class Viewer {
   private hoverEl: HTMLElement;
   private enterTarget?: Building;
   onEnterRequest?: (b: Building) => void;
+  /** when the user grabs the camera (orbit / keys) */
+  onUserCameraInput?: () => void;
+  onFrame?: (now: number, dt: number) => void;
+  /** V0.2: highlight override used by the voyage player (null = selection-based) */
+  highlightOverride?: { buildings: Set<string>; roads: Set<string>; current?: string } | null;
   private highlighted = new Set<string>();
   /** Fallback when the Pointer Lock API is unavailable (embedded browsers, iframes): drag to look around. */
   private dragLook = false;
@@ -64,6 +69,8 @@ export class Viewer {
     window.addEventListener('resize', () => this.resize());
     this.resize();
     labelsEl.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    labelsEl.addEventListener('pointerdown', () => this.onUserCameraInput?.());
+    labelsEl.addEventListener('wheel', () => this.onUserCameraInput?.(), { passive: true });
     labelsEl.addEventListener('pointerdown', (e) => {
       if (store.mode === 'walk' && !this.lock.isLocked) {
         this.dragging = true;
@@ -83,6 +90,7 @@ export class Viewer {
     });
     store.on('mode', () => this.applyMode());
     store.on('selection', () => this.applyHighlight());
+    store.on('layers', () => this.applyLayers());
     this.loop();
   }
 
@@ -477,10 +485,47 @@ export class Viewer {
     }
   }
 
+  // ------------------------------------------------------------ layers
+  applyLayers() {
+    if (!this.world || !store.world) return;
+    const L = store.layers;
+    for (const b of store.world.buildings) {
+      const on = b.kind === 'database' ? L.databases : b.kind === 'broker' ? L.queues : b.kind === 'external' ? L.externals : L.services;
+      const g = this.world.buildings.get(b.id);
+      if (g) g.visible = on;
+      const lbl = this.world.labels.get(b.id);
+      if (lbl) lbl.element.style.visibility = on && L.labels ? '' : 'hidden';
+      const dg = this.world.doors.get(b.id);
+      if (dg) dg.userData.layerOff = !on || !L.apis;
+    }
+    for (const r of store.world.roads) {
+      const from = store.building(r.from)!;
+      const to = store.building(r.to)!;
+      const bOn = (b: Building) => (b.kind === 'database' ? L.databases : b.kind === 'broker' ? L.queues : b.kind === 'external' ? L.externals : L.services);
+      const on = L.routes && bOn(from) && bOn(to);
+      const g = this.world.roads.get(r.id);
+      if (g) g.visible = on;
+      const lbl = this.world.labels.get(r.id);
+      if (lbl) lbl.element.style.visibility = on && L.labels ? '' : 'hidden';
+    }
+    for (const d of store.world.districts) {
+      const lbl = this.world.labels.get(d.id);
+      if (lbl) lbl.element.style.visibility = L.labels ? '' : 'hidden';
+    }
+  }
+  /** Re-apply the current highlight (selection or override). */
+  refreshHighlight() {
+    this.applyHighlight();
+  }
+
   // ------------------------------------------------------------ highlight
   private applyHighlight() {
     if (!this.world) return;
     const sel = store.selection;
+    if (this.highlightOverride) {
+      this.applyDim(this.highlightOverride.buildings, this.highlightOverride.roads, true, this.highlightOverride.current);
+      return;
+    }
     const focusBuilding = sel?.kind === 'building' ? sel.id : sel?.kind === 'door' ? sel.buildingId : undefined;
     const road = sel?.kind === 'road' ? store.road(sel.id) : undefined;
     const district = sel?.kind === 'district' ? store.district(sel.id) : undefined;
@@ -502,6 +547,22 @@ export class Viewer {
       for (const r of store.world!.roads) if (district.buildingIds.includes(r.from) && district.buildingIds.includes(r.to)) keepR.add(r.id);
     }
     const dimming = keepB.size > 0 || keepR.size > 0;
+    this.applyDim(keepB, keepR, dimming);
+    // interior: emphasize selected room/machine
+    if (this.interior && sel && sel.buildingId === store.inside?.id) {
+      const target = this.interior.items.get(sel.id);
+      for (const [id, o] of this.interior.items) {
+        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (!m) continue;
+        m.emissiveIntensity = id === sel.id ? 1.2 : m.userData?.baseEmissive ?? (m.emissiveIntensity > 0 ? 0.4 : 0);
+        if (m.userData) m.userData.baseEmissive = m.userData.baseEmissive ?? m.emissiveIntensity;
+      }
+      if (target && sel.kind === 'room') this.applyFloorVisibility();
+      void target;
+    }
+  }
+  private applyDim(keepB: Set<string>, keepR: Set<string>, dimming: boolean, current?: string) {
+    if (!this.world) return;
     const setDim = (g: THREE.Object3D, dim: boolean) => {
       g.traverse((o) => {
         const mesh = o as THREE.Mesh;
@@ -518,7 +579,9 @@ export class Viewer {
     for (const [id, g] of this.world.buildings) {
       const dim = dimming && !keepB.has(id);
       setDim(g, dim);
-      this.world.labels.get(id)?.element.classList.toggle('dim', dim);
+      const lbl = this.world.labels.get(id);
+      lbl?.element.classList.toggle('dim', dim);
+      lbl?.element.classList.toggle('current', current === id);
       const dg = this.world.doors.get(id);
       if (dg) setDim(dg, dim);
     }
@@ -530,18 +593,6 @@ export class Viewer {
         l.visible = keepR.has(id) || (!dimming && this.camera.position.y < 70);
         l.element.classList.toggle('dim', dim);
       }
-    }
-    // interior: emphasize selected room/machine
-    if (this.interior && sel && sel.buildingId === store.inside?.id) {
-      const target = this.interior.items.get(sel.id);
-      for (const [id, o] of this.interior.items) {
-        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-        if (!m) continue;
-        m.emissiveIntensity = id === sel.id ? 1.2 : m.userData?.baseEmissive ?? (m.emissiveIntensity > 0 ? 0.4 : 0);
-        if (m.userData) m.userData.baseEmissive = m.userData.baseEmissive ?? m.emissiveIntensity;
-      }
-      if (target && sel.kind === 'room') this.applyFloorVisibility();
-      void target;
     }
   }
 
@@ -558,6 +609,7 @@ export class Viewer {
       this.orbit.target.lerpVectors(a.tFrom, a.tTo, k);
       if (t >= 1) this.focusAnim = undefined;
     }
+    this.onFrame?.(performance.now(), dt);
     if (store.mode === 'walk') this.updateWalk(dt);
     else this.orbit.update();
     if (this.frame % 8 === 0) this.updateLOD();
@@ -628,7 +680,7 @@ export class Viewer {
       const dg = this.world.doors.get(b.id);
       const dist = Math.hypot(b.position.x - camPos.x, b.position.z - camPos.z, camY);
       if (lbl) lbl.visible = !far && dist < 260;
-      if (dg) dg.visible = dist < 60;
+      if (dg) dg.visible = dist < 60 && !dg.userData.layerOff;
     }
     for (const d of store.world.districts) {
       const lbl = this.world.labels.get(d.id);

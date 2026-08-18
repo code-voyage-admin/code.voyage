@@ -90,3 +90,24 @@ Routes are first-class objects. **Follow Route** shows *why the route exists*: e
 ## 7. Knowledge graph first
 
 The 3D world is a projection of the **Software Knowledge Graph** (`.voyage/graph.json`): nodes `system, domain, service, module, class, function, endpoint, database, table, column, broker, topic, external, document, config, object` and edges `CONTAINS, HAS_ENDPOINT, HAS_OBJECT, HAS_TABLE, HAS_COLUMN, HAS_TOPIC, HAS_CONFIG, DEPENDS_ON, PRODUCES, CONSUMES, READS_WRITES, DOCUMENTED_BY, IMPORTS, CALLS`. The World Mapping Engine (`world/mapper.ts`) is a pure function graph → world; other projections (2D map, reports, AI explanations, runtime overlays) can be built on the same graph.
+
+## 8. World Grammar V0.2 — Follow the Flow
+
+| Software | Code.Voyage | Where you see it |
+|---|---|---|
+| Business flow (entry point → … → storage) | **Voyage** | Voyages list, Travel Guide, Player |
+| Data object (DTO, schema, entity) | **Cargo** 📦 | glowing traveller in the world; Cargo objects in the voyage |
+| Request | **Traveller / Cargo** | the object that departs from a door |
+| Field | **Cargo attribute** | Journey Passport |
+| Function call | **Internal path** | step transport "calls …" |
+| Transformation (fields created / changed) | **Processing station** | step card GENERATED / CHANGED |
+| DB write | **Storage** (`STORE → table`) | storage step, passport "Stored: table.column" |
+| DB read | **Retrieval** (`RETRIEVE ← table`) | storage step |
+| Async message | **Shipment** 🚂 | broker stop "shipment · topic" |
+| Call chain | **Route** | trail lit up behind the cargo |
+| Entry point | **Departure point** 🚪 | voyage origin |
+| Result / final storage | **Destination** | voyage destination |
+| Confidence | ● confirmed · ◐ likely · ○ AI/inferred · ? unknown | badges on voyages, steps, evidence |
+| Evidence | **Why is this here?** | file:line, edge kind (ast / openapi / env / compose / sdk / import / inferred) |
+
+Rules that stay true in V0.2: a stop exists only because a call, route, shipment or storage access was detected; example values are always labelled *Example data*; AI fills gaps and never invents architecture (evidence priority: AST → framework metadata → API/schema → static data flow → AI).

@@ -3,6 +3,7 @@ import { countLines } from './fs.js';
 import {
   emptyFacts,
   HTTP_METHODS,
+  isFieldName,
   looksLikeSql,
   tablesFromSql,
   type FileFacts,
@@ -39,6 +40,7 @@ export function analyzeTsFile(rel: string, text: string): TsFileFacts {
   const constStrings = new Map<string, string>(); // NAME -> 'literal', also OBJ.key
   const baseUrls = new Map<string, string>(); // clientVar -> baseURL text
   const fnStack: string[] = [];
+  const inlineHandlers = new Map<ts.Node, string>(); // callback node -> synthetic function name
   const currentFn = () => (fnStack.length ? fnStack[fnStack.length - 1] : undefined);
   const hasDefaultOrNamedExport = (n: ts.Node) => !!ts.getModifiers?.(n as ts.HasModifiers)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
   let controllerPrefix: string | undefined;
@@ -129,6 +131,40 @@ export function analyzeTsFile(rel: string, text: string): TsFileFacts {
 
   const addFn = (name: string, n: ts.Node, exported: boolean, params?: string[]): FunctionFact => {
     const f: FunctionFact = { name, line: line(n), endLine: endLine(n), exported, params, decorators: decoratorsOf(n) };
+    const fnLike = ts.isVariableDeclaration(n) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer)) ? n.initializer : ts.isPropertyDeclaration(n) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer)) ? n.initializer : ts.isFunctionLike(n) ? n : undefined;
+    if (fnLike && ts.isFunctionLike(fnLike)) {
+      f.paramTypes = fnLike.parameters.map((p) => (p.type ? p.type.getText(sf).replace(/\s+/g, ' ').slice(0, 120) : ''));
+      if (fnLike.type) f.returnType = fnLike.type.getText(sf).replace(/\s+/g, ' ').slice(0, 120);
+      const body = (fnLike as ts.FunctionLikeDeclaration).body;
+      if (body) {
+        const writes = new Set<string>();
+        const reads = new Set<string>();
+        const objects = new Set<string>();
+        const writeValues: Record<string, string> = {};
+        const lit = (e: ts.Expression | undefined) => (e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : e && ts.isNumericLiteral(e) ? e.text : e && (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) ? e.getText(sf) : undefined);
+        const walk = (x: ts.Node) => {
+          if (ts.isPropertyAssignment(x) && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && isFieldName(x.name.text)) { writes.add(x.name.text); const v = lit(x.initializer); if (v !== undefined) writeValues[x.name.text] = v; }
+          else if (ts.isShorthandPropertyAssignment(x) && isFieldName(x.name.text)) writes.add(x.name.text);
+          else if (ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(x.left) && isFieldName(x.left.name.text)) { writes.add(x.left.name.text); const v = lit(x.right); if (v !== undefined) writeValues[x.left.name.text] = v; }
+          else if (ts.isPropertyAccessExpression(x) && isFieldName(x.name.text) && !(ts.isCallExpression(x.parent) && x.parent.expression === x)) {
+            const root = x.expression.getText(sf).split(/[.(\[]/)[0];
+            if (!/^(this|process|console|Math|JSON|Object|Array|Promise|Number|String|Date|Buffer|res|response|router|app|logger|log|fs|path|os|util|http|https|axios|express|_)$/.test(root)) reads.add(x.name.text);
+          }
+          if (ts.isTypeReferenceNode(x) && ts.isIdentifier(x.typeName) && /^[A-Z][A-Za-z0-9]+$/.test(x.typeName.text) && !/^(Promise|Array|Record|Partial|Pick|Omit|Map|Set|Date|Error|Buffer|Request|Response|NextFunction|Router|Express|Pool|Kafka|Producer|Consumer|Channel|Redis|Number|String|Boolean|Object|Function|Readonly|Required)$/.test(x.typeName.text)) objects.add(x.typeName.text);
+          if (ts.isNewExpression(x) && ts.isIdentifier(x.expression) && /^[A-Z]/.test(x.expression.text) && !/^(Error|Date|Map|Set|Promise|Pool|Kafka|Redis|URL|Buffer|Array|Object|Router|Server)$/.test(x.expression.text)) objects.add(x.expression.text);
+          ts.forEachChild(x, walk);
+        };
+        walk(body);
+        for (const pt of f.paramTypes) { const m = pt.match(/^([A-Z][A-Za-z0-9]+)/); if (m && !/^(Request|Response|NextFunction|FastifyRequest|FastifyReply|Context)$/.test(m[1])) objects.add(m[1]); }
+        if (f.returnType) { const m = f.returnType.match(/(?:Promise<)?([A-Z][A-Za-z0-9]+)/); if (m && !/^(Promise|Response|Array|Record)$/.test(m[1])) objects.add(m[1]); }
+        // destructured params ({ merchantId, amount }) are reads
+        for (const p of fnLike.parameters) if (ts.isObjectBindingPattern(p.name)) for (const el of p.name.elements) { const nm = (el.propertyName ?? el.name).getText(sf); if (isFieldName(nm)) reads.add(nm); }
+        if (writes.size) f.writes = [...writes].slice(0, 60);
+        if (Object.keys(writeValues).length) f.writeValues = writeValues;
+        if (reads.size) f.reads = [...reads].slice(0, 80);
+        if (objects.size) f.objects = [...objects].slice(0, 20);
+      }
+    }
     return f;
   };
 
@@ -197,6 +233,13 @@ export function analyzeTsFile(rel: string, text: string): TsFileFacts {
   });
 
   const visit = (n: ts.Node, depth = 0) => {
+    const inlineName = inlineHandlers.get(n);
+    if (inlineName) {
+      fnStack.push(inlineName);
+      ts.forEachChild(n, (c) => visit(c, depth + 1));
+      fnStack.pop();
+      return;
+    }
     // ---- declarations
     if (ts.isClassDeclaration(n) && n.name) {
       const decs = decoratorsOf(n);
@@ -382,8 +425,17 @@ export function analyzeTsFile(rel: string, text: string): TsFileFacts {
     if (HTTP_METHODS.includes(name) && args[0] && ROUTER_OBJ.test(objText) && !HTTP_CLIENT_OBJ.test(objText)) {
       const p = strOf(args[0]);
       if (p && (p.startsWith('/') || p.startsWith('{{'))) {
-        const handler = args.length > 1 ? args[args.length - 1].getText(sf).split('\n')[0].slice(0, 60) : undefined;
-        facts.endpoints.push({ method: name === 'all' ? 'ANY' : name.toUpperCase(), path: p, line: line(n), handler, protocol: 'REST' });
+        const method = name === 'all' ? 'ANY' : name.toUpperCase();
+        const last = args.length > 1 ? args[args.length - 1] : undefined;
+        let handler = last ? last.getText(sf).split('\n')[0].slice(0, 60) : undefined;
+        if (last && (ts.isArrowFunction(last) || ts.isFunctionExpression(last))) {
+          const hname = `handler ${method} ${p}`;
+          const hf = addFn(hname, last, false, last.parameters.map((x) => x.name.getText(sf)));
+          facts.functions.push(hf);
+          inlineHandlers.set(last, hname);
+          handler = hname;
+        } else if (last && ts.isIdentifier(last)) handler = last.text;
+        facts.endpoints.push({ method, path: p, line: line(n), handler, protocol: 'REST' });
         facts.capabilities.add('http-server');
         return;
       }

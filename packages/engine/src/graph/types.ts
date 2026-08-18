@@ -72,7 +72,10 @@ export type EdgeKind =
   | 'READS_WRITES' // service → table
   | 'DOCUMENTED_BY' // node → document
   | 'IMPORTS' // module → module (internal corridor)
-  | 'CALLS'; // function → function
+  | 'CALLS' // function → function
+  | 'ACCEPTS' // function → object (input)
+  | 'RETURNS' // function → object (output)
+  | 'STORES_IN'; // object → table
 
 export interface SourceRef {
   file: string; // repo-relative path
