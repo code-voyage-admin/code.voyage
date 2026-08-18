@@ -47,6 +47,15 @@ function findViewerDir(explicit?: string): string | undefined {
   return candidates.find((c) => fs.existsSync(path.join(c, 'index.html')));
 }
 
+/** Root of the Code.Voyage repository itself (used by the "Explore Code.Voyage itself" demo). */
+function selfRoot(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const c of [path.resolve(here, '../../../..'), path.resolve(here, '../../..'), process.cwd()]) {
+    if (fs.existsSync(path.join(c, 'pnpm-workspace.yaml')) && fs.existsSync(path.join(c, 'packages', 'engine'))) return c;
+  }
+  return process.cwd();
+}
+
 export async function startServer(opts: ServerOptions = {}): Promise<http.Server> {
   const port = opts.port ?? 4173;
   const viewerDir = findViewerDir(opts.viewerDir);
@@ -97,8 +106,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<http.Server
         return json(res, 200, { graph: state.graph, world: state.world, root: state.root });
       }
       if (p === '/api/analyze') {
-        const target = url.searchParams.get('path') || state.root || opts.root;
+        let target = url.searchParams.get('path') || state.root || opts.root;
         if (!target) return json(res, 400, { error: 'path required' });
+        if (target === 'self') target = selfRoot();
         const expanded = target.replace(/^~(?=$|\/)/, process.env.HOME ?? '');
         const here = path.dirname(fileURLToPath(import.meta.url));
         const candidates = [path.resolve(expanded), path.resolve(process.cwd(), '../..', expanded), path.resolve(here, '../../../..', expanded), path.resolve(here, '../../..', expanded)];

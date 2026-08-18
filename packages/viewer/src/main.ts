@@ -80,7 +80,7 @@ document.getElementById('btn-connect')!.addEventListener('click', () => {
   repoInput.focus();
 });
 document.getElementById('btn-cancel-connect')!.addEventListener('click', () => connectEl.classList.add('hidden'));
-document.getElementById('btn-demo')!.addEventListener('click', () => runAnalysis('examples/sample-world'));
+document.getElementById('btn-demo')!.addEventListener('click', () => runAnalysis('self'));
 document.getElementById('btn-analyze')!.addEventListener('click', () => runAnalysis(repoInput.value.trim()));
 repoInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') runAnalysis(repoInput.value.trim());

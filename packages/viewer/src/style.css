@@ -46,7 +46,7 @@ input:focus { border-color: var(--accent); }
 .panel-title { font-size: 10px; letter-spacing: .18em; color: var(--muted); margin: 6px 0 10px; font-weight: 700; }
 #viewport { position: relative; overflow: hidden; }
 #canvas { width: 100%; height: 100%; display: block; }
-#labels { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
+#labels { position: absolute; inset: 0; overflow: hidden; touch-action: none; isolation: isolate; z-index: 0; }
 #labels > div { pointer-events: auto; }
 .hint { position: absolute; left: 12px; bottom: 12px; background: rgba(11,15,25,.75); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; color: var(--muted); font-size: 12px; pointer-events: none; }
 #crosshair { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); color: #fff; font-size: 22px; pointer-events: none; text-shadow: 0 0 4px #000; }
