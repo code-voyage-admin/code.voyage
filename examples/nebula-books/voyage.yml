@@ -1,0 +1,26 @@
+name: Nebula Books
+domains:
+  Catalog: [catalog-service, search-indexer]
+  Orders: [order-service, old-coupon-service]
+  Fulfilment: [inventory-service, shipping-service]
+  Reviews: [review-service]
+  Notification: [notification-worker]
+  Frontend: [storefront]
+services:
+  order-service:
+    style: { emoji: '📚', sign: 'ORDERS' }
+    docs:
+      - title: Order Flow Design
+        url: https://example.com/docs/order-flow
+        type: architecture
+      - title: Checkout PRD
+        url: https://example.com/docs/checkout-prd
+        type: requirement
+  inventory-service:
+    docs:
+      - title: Stock Model Notes
+        url: https://example.com/docs/stock-model
+        type: design
+externals:
+  api.starcarrier.example: StarCarrier
+  api.isbndb.example: ISBN Registry

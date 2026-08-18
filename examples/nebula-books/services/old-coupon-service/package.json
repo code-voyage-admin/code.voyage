@@ -1,0 +1,1 @@
+{ "name": "old-coupon-service", "version": "0.3.0", "description": "Legacy coupon engine (replaced by order-service promotions)", "dependencies": {} }

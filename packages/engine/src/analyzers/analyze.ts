@@ -101,8 +101,10 @@ export async function analyzeRepository(root: string, opts: AnalyzeOptions = {})
       if (['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'].includes(f.ext)) facts = analyzeTsFile(f.rel, text);
       else facts = analyzeGenericFile(f.rel, text, f.ext);
       sctx.files.push(facts);
-      // module = first dir under srcRoot
-      const relToSrc = f.rel.startsWith(srcRoot + '/') ? f.rel.slice(srcRoot.length + 1) : f.rel.startsWith(cand.dir + '/') ? f.rel.slice(cand.dir.length + 1) : f.rel;
+      // module = first dir under srcRoot (for JVM projects: first package segment after the common package root)
+      let relToSrc = f.rel.startsWith(srcRoot + '/') ? f.rel.slice(srcRoot.length + 1) : f.rel.startsWith(cand.dir + '/') ? f.rel.slice(cand.dir.length + 1) : f.rel;
+      const jvm = relToSrc.match(/^(?:main|test)\/(?:java|kotlin|scala)\/(.+)$/);
+      if (jvm) relToSrc = jvm[1].slice(jvmPackageRoot(codeFiles, cand.dir, srcRoot).length);
       const parts = relToSrc.split('/');
       const moduleName = parts.length > 1 ? parts[0] : '(root)';
       const moduleId = `mod:${cand.id}:${slug(moduleName)}`;
@@ -147,6 +149,19 @@ export async function analyzeRepository(root: string, opts: AnalyzeOptions = {})
       for (const t of ff.tables) sctx.tables.push({ ...t, file: ff.file });
       for (const e of ff.envRefs) sctx.envKeys.add(e.key);
       for (const c of ff.capabilities) sctx.capabilities.add(c);
+    }
+
+    // ---- service URLs in config files (Spring Cloud Gateway routes lb://x, Feign/RestTemplate base urls, http://other-service:port)
+    for (const f of svcFiles) {
+      if (!/\.(ya?ml|properties)$/i.test(f.rel) || /docker-compose|compose\.ya?ml|k8s|kubernetes|helm|\.github/i.test(f.rel)) continue;
+      const text = readText(f.abs);
+      text.split(/\r?\n/).forEach((line, i) => {
+        for (const m of line.matchAll(/(?:lb|https?):\/\/([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*)(?::(\d+))?(\/[^\s"',]*)?/gi)) {
+          const host = m[1];
+          if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|schemas?|www|xmlns|maven|apache|spring|springframework|github|example|json-schema)$/i.test(host) || /\.(org|com|io|net)$/i.test(host) && /schema|xmlns|maven|w3|apache|springframework|json/i.test(line)) continue;
+          sctx.httpCalls.push({ method: 'ANY', url: `http://${host}${m[2] ? ':' + m[2] : ''}${m[3] ?? ''}`, line: i + 1, file: f.rel, evidence: 'config' });
+        }
+      });
     }
 
     // ---- OpenAPI specs inside the service dir
@@ -219,7 +234,7 @@ export async function analyzeRepository(root: string, opts: AnalyzeOptions = {})
     // ---- schema files inside service
     for (const f of svcFiles) collectSchema(ctx, f, cand.dir, sctx);
     // ---- kind
-    const hasIndexHtml = svcFiles.some((f) => /(^|\/)index\.html$/.test(f.rel) && !f.rel.includes('public/') || /(^|\/)(vite|next|nuxt|angular|svelte)\.config\./.test(f.rel));
+    const hasIndexHtml = svcFiles.some((f) => (/(^|\/)index\.html$/.test(f.rel) && !/(^|\/)(public|static|resources|templates|dist|build)\//.test(f.rel)) || /(^|\/)(vite|next|nuxt|angular|svelte)\.config\./.test(f.rel));
     const hasMain = svcFiles.some((f) => /(^|\/)(main|server|app|cmd\/[^/]+\/main)\.(ts|js|py|go|java|kt|rs)$/.test(f.rel));
     node.serviceKind = classifyServiceKind({
       name: cand.name,
@@ -350,6 +365,28 @@ function aliasesFor(names: string[]): Set<string> {
   }
   out.delete('');
   return out;
+}
+
+/** Common package prefix of all JVM sources in a service (e.g. org/acme/customers/), so modules become web/, model/, … */
+const jvmRootCache = new Map<string, string>();
+function jvmPackageRoot(files: FileEntry[], dir: string, srcRoot: string): string {
+  const key = dir + '|' + srcRoot;
+  if (jvmRootCache.has(key)) return jvmRootCache.get(key)!;
+  const rels = files.map((f) => (f.rel.startsWith(srcRoot + '/') ? f.rel.slice(srcRoot.length + 1) : f.rel)).map((r) => r.match(/^main\/(?:java|kotlin|scala)\/(.+)$/)?.[1]).filter((x): x is string => !!x);
+  let prefix = '';
+  if (rels.length) {
+    const partsList = rels.map((r) => r.split('/').slice(0, -1));
+    const first = partsList[0];
+    const common: string[] = [];
+    for (let i = 0; i < first.length; i++) {
+      if (partsList.every((p) => p[i] === first[i])) common.push(first[i]);
+      else break;
+    }
+    // keep at least one level of structure below the root when everything shares the same deep package
+    prefix = common.length ? common.join('/') + '/' : '';
+  }
+  jvmRootCache.set(key, prefix);
+  return prefix;
 }
 
 function isTestFile(rel: string): boolean {

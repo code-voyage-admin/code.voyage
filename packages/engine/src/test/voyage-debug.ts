@@ -1,6 +1,6 @@
 import { analyzeRepository } from '../analyzers/analyze.js';
 import { mapWorld } from '../world/mapper.js';
-const g = await analyzeRepository(process.argv[2] ?? '../../examples/sample-world');
+const g = await analyzeRepository(process.argv[2] ?? '../../examples/nebula-books');
 const w = mapWorld(g);
 console.log(`${w.voyages.length} voyages\n`);
 for (const v of w.voyages) {

@@ -3,7 +3,7 @@
  * Deliberately conservative: it only records what it can see literally in the text.
  */
 import { countLines } from './fs.js';
-import { emptyFacts, isFieldName, looksLikeSql, tablesFromSql, type FileFacts, type FunctionFact } from './facts.js';
+import { emptyFacts, isFieldName, looksLikeSql, tablesFromSql, type EndpointFact, type FileFacts, type FunctionFact } from './facts.js';
 
 const LANG_BY_EXT: Record<string, string> = {
   '.py': 'py', '.go': 'go', '.java': 'java', '.kt': 'kotlin', '.rb': 'ruby', '.php': 'php', '.cs': 'csharp', '.rs': 'rust', '.scala': 'scala',
@@ -41,9 +41,12 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
   let classPrefix = '';
   let pendingDecorators: string[] = [];
 
-  const pushEndpoint = (method: string, path: string, line: number, protocol: 'REST' | 'WEBSOCKET' | 'GRPC' = 'REST') => {
-    const p = ('/' + [classPrefix, resolve(path)].join('/')).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
-    facts.endpoints.push({ method, path: p, line, handler: currentClass ? `${currentClass.name}.${currentFn ?? ''}` : currentFn, protocol });
+  const pendingEps: EndpointFact[] = []; // decorator-declared endpoints waiting for the function that follows
+  const pushEndpoint = (method: string, path: string, line: number, protocol: 'REST' | 'WEBSOCKET' | 'GRPC' = 'REST', fromDecorator = true) => {
+    const p = ('/' + [classPrefix, path.replace(/\$\{?([A-Za-z_][A-Za-z0-9_.]*)\}?/g, '{{$1}}')].join('/')).replace(/\/+/g, '/').replace(/(.)\/$/, '$1'); // keep {param} templates as-is
+    const ep: EndpointFact = { method, path: p, line, handler: currentClass ? `${currentClass.name}.${currentFn ?? ''}` : currentFn, protocol };
+    facts.endpoints.push(ep);
+    if (fromDecorator) pendingEps.push(ep);
     facts.capabilities.add('http-server');
   };
 
@@ -77,12 +80,13 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
         for (const mm of methods) pushEndpoint(mm.toUpperCase(), m[1], ln);
       } else if ((m = l.match(/^@(?:\w+\.)?(get|post|put|patch|delete|options|head|websocket)\(\s*["']([^"']+)["']/i))) {
         pushEndpoint(m[1].toUpperCase() === 'WEBSOCKET' ? 'WS' : m[1].toUpperCase(), m[2], ln, m[1].toLowerCase() === 'websocket' ? 'WEBSOCKET' : 'REST');
-      } else if ((m = l.match(/^@(Get|Post|Put|Patch|Delete|Request)Mapping\s*\(\s*(?:value\s*=\s*|path\s*=\s*)?["']([^"']*)["']/))) {
+      } else if ((m = l.match(/^@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(\s*(?:value\s*=\s*|path\s*=\s*)?(?:\{\s*)?["']([^"']*)["'])?/))) {
         // Spring; class-level RequestMapping is captured as prefix when a class follows
-        const method = m[1] === 'Request' ? 'ANY' : m[1].toUpperCase();
-        const nextIsClass = lines.slice(i + 1, i + 4).some((x) => /\b(class|interface)\s+\w+/.test(x));
-        if (m[1] === 'Request' && nextIsClass) classPrefix = m[2];
-        else pushEndpoint(method, m[2], ln);
+        const rm = l.match(/method\s*=\s*(?:\{\s*)?RequestMethod\.(\w+)/);
+        const method = m[1] === 'Request' ? (rm ? rm[1].toUpperCase() : 'ANY') : m[1].toUpperCase();
+        const nextIsClass = lines.slice(i + 1, i + 6).some((x) => /\b(class|interface|record)\s+\w+/.test(x)) && !lines.slice(i + 1, i + 6).some((x) => /^\s*(public|private|protected)?\s*[\w<>\[\],?]+\s+\w+\s*\(/.test(x) && !/class|interface/.test(x));
+        if (m[1] === 'Request' && nextIsClass) classPrefix = m[2] ?? '';
+        else pushEndpoint(method, m[2] ?? '', ln);
       } else if ((m = l.match(/^@(?:app|router)\.(?:on_event|middleware)/))) {
         /* ignore */
       } else if ((m = l.match(/^@KafkaListener\s*\(.*topics?\s*=\s*\{?\s*["']([^"']+)["']/))) {
@@ -96,6 +100,9 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
         facts.capabilities.add('db');
       } else if ((m = l.match(/^@RestController|^@Controller/))) {
         facts.capabilities.add('http-server');
+      } else if ((m = l.match(/^@FeignClient\s*\(\s*(?:name\s*=\s*|value\s*=\s*)?["']([^"']+)["']/))) {
+        facts.httpCalls.push({ method: 'ANY', url: `http://${m[1]}`, line: ln, fn: currentFn });
+        facts.capabilities.add('http-client');
       }
       continue;
     }
@@ -144,6 +151,8 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
     else if (lang === 'php' && (m = l.match(/function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/))) fname = m[1];
     else if (lang === 'rust' && (m = l.match(/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)/))) fname = m[1];
     if (fname) {
+      for (const ep of pendingEps) ep.handler = currentClass ? `${currentClass.name}.${fname}` : fname;
+      pendingEps.length = 0;
       const indent = raw.search(/\S/);
       const f: FunctionFact = { name: fname, line: ln, endLine: ln, exported: !/^_/.test(fname), params, decorators: pendingDecorators };
       if (currentClass && indent > currentClass.indent && (lang === 'py' || lang === 'ruby' || lang === 'java' || lang === 'kotlin' || lang === 'csharp' || lang === 'php' || lang === 'scala')) currentClass.methods.push(f);
@@ -171,21 +180,21 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
     if (lang === 'go') {
       if ((m = l.match(/\.(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|Handle|HandleFunc|Get|Post|Put|Patch|Delete|Any|Route)\(\s*"([^"]+)"/))) {
         const method = /^(Handle|HandleFunc|Any|Route)$/.test(m[1]) ? 'ANY' : m[1].toUpperCase();
-        if (m[2].startsWith('/')) pushEndpoint(method, m[2], ln);
-      } else if ((m = l.match(/http\.HandleFunc\(\s*"([^"]+)"/))) pushEndpoint('ANY', m[1], ln);
+        if (m[2].startsWith('/')) pushEndpoint(method, m[2], ln, 'REST', false);
+      } else if ((m = l.match(/http\.HandleFunc\(\s*"([^"]+)"/))) pushEndpoint('ANY', m[1], ln, 'REST', false);
       else if ((m = l.match(/\.(Group|PathPrefix)\(\s*"([^"]+)"/))) classPrefix = m[2];
       if (/grpc\.NewServer|RegisterServer|Register\w+Server\(/.test(l)) facts.capabilities.add('grpc');
       if (/upgrader\.Upgrade|websocket\./.test(l)) facts.capabilities.add('ws');
     }
-    if (lang === 'ruby' && (m = l.match(/^(get|post|put|patch|delete)\s+["']([^"']+)["']/))) pushEndpoint(m[1].toUpperCase(), m[2], ln);
-    if (lang === 'php' && (m = l.match(/Route::(get|post|put|patch|delete|any)\(\s*["']([^"']+)["']/))) pushEndpoint(m[1].toUpperCase(), m[2], ln);
+    if (lang === 'ruby' && (m = l.match(/^(get|post|put|patch|delete)\s+["']([^"']+)["']/))) pushEndpoint(m[1].toUpperCase(), m[2], ln, 'REST', false);
+    if (lang === 'php' && (m = l.match(/Route::(get|post|put|patch|delete|any)\(\s*["']([^"']+)["']/))) pushEndpoint(m[1].toUpperCase(), m[2], ln, 'REST', false);
     if (lang === 'csharp' && (m = l.match(/\[Http(Get|Post|Put|Patch|Delete)(?:\(\s*"([^"]*)"\s*\))?\]/))) pushEndpoint(m[1].toUpperCase(), m[2] ?? '', ln);
     if (lang === 'csharp' && (m = l.match(/\[Route\(\s*"([^"]+)"\s*\)\]/))) classPrefix = m[1].replace('[controller]', currentClass?.name.replace(/Controller$/, '').toLowerCase() ?? '');
     if (lang === 'rust' && (m = l.match(/#\[(get|post|put|patch|delete)\(\s*"([^"]+)"/))) pushEndpoint(m[1].toUpperCase(), m[2], ln);
     if (lang === 'rust' && (m = l.match(/\.route\(\s*"([^"]+)"\s*,\s*(get|post|put|patch|delete)\(/))) pushEndpoint(m[2].toUpperCase(), m[1], ln);
-    if (lang === 'py' && (m = l.match(/add_api_route\(\s*["']([^"']+)["'].*methods\s*=\s*\[([^\]]*)\]/))) for (const mm of m[2].replace(/["'\s]/g, '').split(',')) pushEndpoint(mm.toUpperCase(), m[1], ln);
+    if (lang === 'py' && (m = l.match(/add_api_route\(\s*["']([^"']+)["'].*methods\s*=\s*\[([^\]]*)\]/))) for (const mm of m[2].replace(/["'\s]/g, '').split(',')) pushEndpoint(mm.toUpperCase(), m[1], ln, 'REST', false);
     if (lang === 'py' && (m = l.match(/(?:APIRouter|Blueprint)\(.*(?:prefix|url_prefix)\s*=\s*["']([^"']+)["']/))) classPrefix = m[1];
-    if (lang === 'py' && (m = l.match(/(?:path|re_path|url)\(\s*r?["']([^"']+)["']/)) && /urlpatterns|path\(/.test(l)) pushEndpoint('ANY', '/' + m[1].replace(/^\^|\$$/g, ''), ln);
+    if (lang === 'py' && (m = l.match(/(?:path|re_path|url)\(\s*r?["']([^"']+)["']/)) && /urlpatterns|path\(/.test(l)) pushEndpoint('ANY', '/' + m[1].replace(/^\^|\$$/g, ''), ln, 'REST', false);
 
     // ---- http client calls
     if ((m = l.match(/\b(?:requests|httpx|client|session|http|self\.client|self\.http|resty|restTemplate|webClient|HttpClient|Http)\.(get|post|put|patch|delete|GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|getForObject|postForObject|getForEntity|postForEntity|exchange|R\(\)\.[A-Za-z]+)\(\s*(?:url\s*=\s*)?(f?["'`])([^"'`]+)["'`]/))) {
@@ -197,6 +206,10 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
       facts.capabilities.add('http-client');
     } else if (lang === 'go' && (m = l.match(/http\.NewRequest(?:WithContext)?\(\s*(?:ctx\s*,\s*)?(?:http\.Method(\w+)|"(\w+)")\s*,\s*(?:fmt\.Sprintf\()?\s*"([^"]+)"/))) {
       facts.httpCalls.push({ method: (m[1] ?? m[2]).toUpperCase(), url: resolve(m[3]), line: ln, fn: currentFn });
+      facts.capabilities.add('http-client');
+    } else if ((m = l.match(/\.(?:uri|baseUrl|url)\(\s*(f?["'`])((?:https?|lb):\/\/[^"'`]+|\{\{[^"'`]+)["'`]/))) {
+      // Spring WebClient / RestClient fluent style: .uri("http://customers-service/owners/{id}")
+      facts.httpCalls.push({ method: 'GET', url: resolve(m[2].replace(/^lb:\/\//, 'http://')), line: ln, fn: currentFn });
       facts.capabilities.add('http-client');
     } else if ((m = l.match(/\b(?:urlopen|fetch|HttpRequest\.newBuilder\(\)\.uri|URI\.create|WebClient\.create|RestClient\.create)\(\s*(f?["'`])([^"'`]+)["'`]/))) {
       facts.httpCalls.push({ method: 'GET', url: resolve(m[2]), line: ln, fn: currentFn });
@@ -215,6 +228,7 @@ export function analyzeGenericFile(rel: string, text: string, ext: string): File
       if (key) facts.envRefs.push({ key, line: ln });
     }
     if (lang === 'py' && (m = l.match(/^\s*([A-Z][A-Z0-9_]+)\s*(?::\s*\w+)?\s*=\s*(?:Field\(|None|"|'|\d)/)) && /settings|config/i.test(rel)) facts.envRefs.push({ key: m[1], line: ln });
+    if ((lang === 'java' || lang === 'kotlin') && (m = l.match(/@Value\s*\(\s*"\$\{([\w.-]+)/))) facts.envRefs.push({ key: m[1].toUpperCase().replace(/[.-]/g, '_'), line: ln });
 
     // ---- messaging
     if ((m = l.match(/\.(?:send|produce|send_and_wait|Produce|Send|SendMessage|WriteMessages)\(\s*(?:topic\s*=\s*)?(f?["'`])([^"'`]+)["'`]/)) || (m = l.match(/\.(?:send|produce)\(\s*(?:topic\s*=\s*)?([A-Z][A-Z0-9_]+)/))) {

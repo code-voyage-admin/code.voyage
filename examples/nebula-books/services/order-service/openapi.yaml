@@ -1,0 +1,33 @@
+openapi: 3.0.0
+info: { title: Order API, version: 2.1.0 }
+security: [{ bearerAuth: [] }]
+paths:
+  /orders:
+    post:
+      summary: Place an order
+      operationId: placeOrder
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/PlaceOrderRequest' } } } }
+      responses: { '201': { content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } } }
+    get:
+      summary: List orders
+      responses: { '200': { content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Order' } } } } } }
+  /orders/{id}:
+    get:
+      summary: Get an order
+      responses: { '200': { content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } } }
+  /orders/{id}/pay:
+    post:
+      summary: Charge an order
+      responses: { '200': { content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } } }
+  /returns:
+    post:
+      summary: Return an order
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/ReturnRequest' } } } }
+      responses: { '201': { content: { application/json: { schema: { $ref: '#/components/schemas/Return' } } } } }
+components:
+  schemas:
+    PlaceOrderRequest: { type: object, properties: { customerId: {type: string}, bookId: {type: string}, quantity: {type: integer}, amount: {type: integer}, currency: {type: string} } }
+    Order: { type: object, properties: { id: {type: string}, customerId: {type: string}, bookId: {type: string}, quantity: {type: integer}, amount: {type: integer}, currency: {type: string}, status: {type: string} } }
+    ReturnRequest: { type: object, properties: { orderId: {type: string}, reason: {type: string} } }
+    Return: { type: object, properties: { id: {type: string}, orderId: {type: string}, status: {type: string} } }
+    OrderLine: { type: object, properties: { id: {type: string}, orderId: {type: string}, bookId: {type: string}, quantity: {type: integer} } }

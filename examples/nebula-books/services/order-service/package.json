@@ -1,0 +1,2 @@
+{ "name": "order-service", "version": "2.1.0", "description": "Order lifecycle: place, pay, ship",
+  "dependencies": { "express": "^4.19.0", "pg": "^8.11.0", "kafkajs": "^2.2.4", "amqplib": "^0.10.4", "axios": "^1.7.0", "@nebula/shared": "workspace:*", "stripe": "^16.0.0" } }

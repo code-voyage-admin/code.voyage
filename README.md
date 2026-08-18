@@ -18,7 +18,9 @@ Git repository ─▶ Code Analyzer ─▶ Software Knowledge Graph ─▶ World
 pnpm install
 pnpm build            # builds the engine (tsc) and the viewer (vite)
 pnpm demo             # explores Code.Voyage itself (this repository) on http://localhost:4173
-pnpm demo:sample      # the synthetic fintech sample world (examples/sample-world)
+pnpm sample:petclinic # clone the Spring PetClinic Microservices sample (Apache-2.0) into examples/
+pnpm demo:petclinic   # explore Spring PetClinic Microservices (Java / Spring Cloud) — the reference sample
+pnpm demo:nebula      # explore Nebula Books, a small synthetic multi-language sample used by the tests
 ```
 
 Then open **http://localhost:4173** — you'll see the voyage begin (loading sequence), the reveal, and the banner *YOUR WORLD IS READY — GO EXPLORE IT*.
@@ -83,7 +85,8 @@ Not in V0.2 (reserved for **Live Voyage**): OpenTelemetry, real traffic, product
 ```
 packages/engine   @code-voyage/engine  — analyzers, knowledge graph, world mapper, local server, CLI (bin: voyage)
 packages/viewer   @code-voyage/viewer  — Vite + Three.js world (World Map / Explore), navigator, travel guide, search
-examples/sample-world                — synthetic fintech monorepo used for the demo and the tests
+examples/nebula-books                — synthetic multi-language sample (TS/Go/Python) used by the regression tests
+examples/spring-petclinic-microservices — reference sample: Spring PetClinic Microservices (cloned, git-ignored)
 docs/WORLD_GRAMMAR.md                — the Software-to-World mapping rules
 ```
 
@@ -95,7 +98,7 @@ voyage serve [repo] [--port 4173] [--ai] [--open]         local server + viewer 
 voyage summary <repo>                                    text summary only (districts, buildings, routes)
 ```
 
-`pnpm test` runs 70 regression checks (structure, routes, storage, blueprints, voyages) against the demo repository.
+`pnpm test` runs 81 regression checks (structure, routes, storage, blueprints, voyages) against Nebula Books, plus Java/Spring checks when the PetClinic sample is cloned.
 
 ## `voyage.yml` (optional, at the repo root; `codecraft.yml` is still accepted)
 
@@ -104,18 +107,18 @@ Static analysis cannot know everything. This file adds what humans know:
 ```yaml
 name: Sample
 domains:                       # domain -> service globs (overrides keyword classification)
-  Payment: [payment-*, ledger-service]
+  Orders: [order-service, old-coupon-service]
 services:
-  payment-service:
-    displayName: Payment Service
+  order-service:
+    displayName: Order Service
     kind: backend              # backend | engine | worker | frontend | gateway | library
-    style: { color: '#4f8cff', emoji: '💳', height: 18, sign: 'PAYMENTS' }   # optional look
+    style: { color: '#4f8cff', emoji: '📚', height: 18, sign: 'ORDERS' }   # optional look
     docs:                      # blueprints hosted elsewhere
-      - { title: Payment Architecture, url: https://notion.so/…, type: architecture }
+      - { title: Order Flow Design, url: https://…, type: architecture }
 docs:                          # system-level blueprints
   - { title: Platform overview, url: https://…, type: architecture }
 externals:                     # host -> friendly name
-  api.veriff.com: Veriff
+  api.starcarrier.example: StarCarrier
 ignore: [legacy-vendor]
 ```
 
@@ -125,8 +128,8 @@ ignore: [legacy-vendor]
 
 ## How detection works (short)
 
-* **Discovery** — `docker-compose.yml` services (`build:` → code, `image:` → databases/brokers/caches/gateways), monorepo folders (`services/`, `apps/`, `packages/`, …), or a single root service (monoliths are split by top-level module).
-* **Code facts** — TypeScript compiler API for TS/JS (imports, classes, methods, functions, Express/Fastify/Nest routes, router mounts, proxies, `fetch`/`axios`/`got` calls incl. `axios.create({baseURL})`, `process.env`, kafkajs/amqplib/NATS/SQS, pg/knex/prisma/typeorm/mongoose/sequelize, SQL strings, WebSocket/gRPC usage). Pattern analyzer for Python (FastAPI/Flask/Django, SQLAlchemy, requests/httpx, kafka/pika), Go (gin/echo/chi/net-http, pgx/gorm), Java/Kotlin (Spring), Ruby, PHP, C#, Rust.
+* **Discovery** — `docker-compose.yml` services (`build:` → code; `image:` → databases/brokers/caches, or matched to a source directory of the same name, e.g. `springcommunity/…-customers-service` ↔ `spring-petclinic-customers-service/`; observability images like Prometheus/Grafana/Zipkin are skipped until Live Voyage), Maven `<modules>` / Gradle `include`, monorepo folders (`services/`, `apps/`, `packages/`, …), or a single root service (monoliths are split by top-level module). JVM modules follow the package below the common root (`web/`, `model/`, …).
+* **Code facts** — TypeScript compiler API for TS/JS (imports, classes, methods, functions, Express/Fastify/Nest routes, router mounts, proxies, `fetch`/`axios`/`got` calls incl. `axios.create({baseURL})`, `process.env`, kafkajs/amqplib/NATS/SQS, pg/knex/prisma/typeorm/mongoose/sequelize, SQL strings, WebSocket/gRPC usage). Pattern analyzer for Python (FastAPI/Flask/Django, SQLAlchemy, requests/httpx, kafka/pika), Go (gin/echo/chi/net-http, pgx/gorm, kafka-go), Java/Kotlin (Spring `@RestController`/`@RequestMapping`/`@GetMapping…`, Feign clients, WebClient/RestTemplate `.uri("http://other-service/…")`, JPA repositories/`@Table`, `@Value("${…}")`), Ruby, PHP, C#, Rust. Service URLs in `application.yml`/`.properties` (`lb://x`, `http://x:port`, Spring Cloud Gateway routes) become routes with *config* evidence.
 * **Specs** — OpenAPI/Swagger (endpoints, input/output schemas, objects), `*.sql` schemas, `schema.prisma`, `.env*`, config json/yaml, README/docs.
 * **Resolution** — URLs → hosts → services (compose names, package names, env var names such as `RISK_SERVICE_URL`, compose env values, ports, path-based routing for gateways); topics → brokers; tables → databases (compose env, depends_on, name affinity, or an inferred `<service>-db`); SDK packages → external services. Every edge carries `evidence` (`ast | env | compose-env | compose | path | import | sdk | openapi`) and a confidence shown in the Connection Inspector.
 

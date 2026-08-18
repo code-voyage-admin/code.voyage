@@ -13,8 +13,8 @@ export const DOMAIN_KEYWORDS: { domain: string; words: RegExp; weight?: number }
   { domain: 'Notification', words: /\b(notification|notify|email|sms|push|webhook|messaging|mailer|alert)/i },
   { domain: 'Order', words: /\b(order|orders|cart|catalog|product|inventory|shipping|fulfil|merchant|store)/i },
   { domain: 'Reporting', words: /\b(report|reporting|analytics|metrics|dashboard|bi|statement|export|audit)/i },
-  { domain: 'Frontend', words: /\b(web|webapp|frontend|front-end|ui|portal|dashboard-ui|admin|console|mobile|app|client|site|www|storefront)/i, weight: 0.8 },
-  { domain: 'Infrastructure', words: /\b(gateway|proxy|bff|infra|infrastructure|platform|common|shared|core|config|scheduler|cron|worker|jobs|queue|kafka|rabbit|postgres|mysql|mongo|redis|db|database|storage|cache|search|elastic|logging|monitoring|auth-proxy|nginx)/i, weight: 0.7 },
+  { domain: 'Frontend', words: /\b(web|webapp|frontend|front-end|ui|portal|dashboard-ui|console|mobile|app|client|site|www|storefront)/i, weight: 0.8 },
+  { domain: 'Infrastructure', words: /\b(gateway|proxy|bff|infra|infrastructure|platform|common|shared|core|config|scheduler|cron|worker|jobs|queue|kafka|rabbit|postgres|mysql|mongo|redis|db|database|storage|cache|search|elastic|logging|monitoring|auth-proxy|nginx|discovery|eureka|consul|registry|admin|tracing|zipkin|actuator)/i, weight: 0.7 },
 ];
 
 export function classifyDomain(name: string, hints: string[] = []): { domain: string; confidence: number } {
@@ -24,6 +24,7 @@ export function classifyDomain(name: string, hints: string[] = []): { domain: st
     const nameHit = d.words.test(name.toLowerCase().replace(/[-_./]+/g, ' '));
     const hitCount = (text.match(new RegExp(d.words.source, 'gi')) ?? []).length;
     if (!nameHit && hitCount === 0) continue;
+    if (!nameHit && (d.domain === 'Frontend' || d.domain === 'Infrastructure')) continue; // structural words (web, config, core…) are not business evidence
     const conf = Math.min(1, (nameHit ? 0.7 : 0.2) + hitCount * 0.05) * (d.weight ?? 1);
     if (!best || conf > best.confidence) best = { domain: d.domain, confidence: conf };
   }
@@ -53,10 +54,10 @@ export function classifyServiceKind(s: ServiceSignals): ServiceKind {
   const deps = [...s.npmDeps, ...s.pyDeps, ...s.goDeps, ...s.javaDeps].map((d) => d.toLowerCase());
   const has = (re: RegExp) => deps.some((d) => re.test(d));
   const n = s.name.toLowerCase();
+  if (/(^|[-_])(gateway|proxy|bff|edge|ingress|api-gw|apigw|gw)([-_]|$)/.test(n) || has(/^(http-proxy-middleware|http-proxy|express-gateway|@nestjs\/gateway|fast-gateway|kong)$/) || (has(/spring-cloud-starter-gateway|spring-cloud-gateway|zuul/) && !/(service|svc|api|engine|worker)$/.test(n))) return 'gateway';
   if (has(/^(react|react-dom|vue|next|nuxt|@angular\/core|svelte|@sveltejs\/kit|solid-js|preact|react-native|expo|flutter|vite)$/) || s.hasIndexHtml) {
     if (!has(/^(express|fastify|koa|@nestjs\/core)$/) || /web|app|ui|portal|frontend|admin|console|dashboard/.test(n)) return 'frontend';
   }
-  if (/(^|[-_])(gateway|proxy|bff|edge|ingress|api-gw|apigw|gw)([-_]|$)/.test(n) || has(/^(http-proxy-middleware|http-proxy|express-gateway|@nestjs\/gateway|fast-gateway|kong)$/)) return 'gateway';
   if (/engine|processor|processing|worker|consumer|job|jobs|batch|scheduler|cron|reconcil|settlement|scoring|risk|matcher|pipeline|etl|indexer/.test(n)) {
     return s.endpoints > 0 && !/engine|processor|risk|scoring/.test(n) ? 'backend' : 'engine';
   }

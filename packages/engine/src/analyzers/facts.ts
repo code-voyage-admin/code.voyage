@@ -55,6 +55,8 @@ export interface HttpCallFact {
   line: number;
   fn?: string;
   protocol?: 'REST' | 'GRPC' | 'WEBSOCKET';
+  /** how it was found: ast (default) | config (yaml/properties) */
+  evidence?: string;
 }
 export interface MessagingFact {
   system: 'kafka' | 'rabbitmq' | 'nats' | 'sqs';
