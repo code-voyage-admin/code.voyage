@@ -1,0 +1,5 @@
+node_modules
+dist
+.voyage
+*.log
+.DS_Store

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Code.Voyage — Your software is a world. Go explore it.</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏙</text></svg>" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar">
+        <div class="brand"><span class="logo">⛵</span> CODE.VOYAGE <span class="world-name" id="world-name"></span></div>
+        <div class="search-wrap">
+          <input id="search" type="search" placeholder="Search the world — services, routes, tables, functions, files…  ( / )" autocomplete="off" />
+          <div id="search-results" class="hidden"></div>
+        </div>
+        <div class="controls">
+          <div class="mode-toggle" id="mode-toggle">
+            <button data-mode="god" class="active" title="World Map — orbit / zoom / pan (G)">🗺 WORLD MAP</button>
+            <button data-mode="walk" title="Explore on foot — first person (V)">🧭 EXPLORE</button>
+          </div>
+          <button id="btn-exit" class="ghost hidden" title="Leave building (Backspace)">⇧ LEAVE BUILDING</button>
+          <button id="btn-connect" class="ghost" title="Start a new voyage from a repository">⛵ START VOYAGE</button>
+        </div>
+      </header>
+      <aside id="navigator">
+        <div class="panel-title">WORLD MAP</div>
+        <div id="nav-tree"></div>
+        <div class="legend">
+          <div class="panel-title">LEGEND</div>
+          <div class="legend-grid">
+            <span><i class="sw" style="background:#9aa5b1"></i>Backend</span>
+            <span><i class="sw" style="background:#c9a36b"></i>Engine / Worker</span>
+            <span><i class="sw" style="background:#f0c674"></i>Frontend</span>
+            <span><i class="sw" style="background:#d9d2c5"></i>Gateway</span>
+            <span><i class="sw" style="background:#3f8fd6"></i>Database</span>
+            <span><i class="sw" style="background:#7c6f64"></i>Broker</span>
+            <span><i class="sw" style="background:#5c3d2e"></i>Lonely Island 🏝</span>
+            <span><i class="sw" style="background:#555"></i>External 🌐</span>
+            <span><i class="ln" style="background:#b8bcc4"></i>REST route</span>
+            <span><i class="ln" style="background:#f4d35e"></i>gRPC express</span>
+            <span><i class="ln" style="background:#5ee6ff"></i>WebSocket line</span>
+            <span><i class="ln" style="background:#8b5a2b"></i>Kafka railway</span>
+            <span><i class="ln" style="background:#e69a4b"></i>RabbitMQ route</span>
+            <span><i class="ln" style="background:#2f7fd9"></i>DB pipe (under)</span>
+            <span><i class="ln" style="background:#c8d6e5"></i>Internal corridor</span>
+            <span><i class="ln" style="background:#8895a7"></i>Bridge → outside</span>
+          </div>
+        </div>
+      </aside>
+      <main id="viewport">
+        <canvas id="canvas"></canvas>
+        <div id="labels"></div>
+        <div id="hint" class="hint"></div>
+        <div id="crosshair" class="hidden">+</div>
+        <div id="walk-help" class="hidden">WASD move · Shift run · Mouse look · E visit building · Esc release mouse</div>
+      </main>
+      <aside id="inspector">
+        <div class="panel-title">TRAVEL GUIDE</div>
+        <div id="inspector-body"><div class="muted">Select a building, route or district to read about it.</div></div>
+      </aside>
+    </div>
+
+    <!-- overlays -->
+    <div id="connect" class="overlay">
+      <div class="dialog">
+        <div class="dialog-brand">⛵ CODE.VOYAGE <span>v0.1</span></div>
+        <h1>Your software is a world. Go explore it.</h1>
+        <p class="muted">Point Code.Voyage at a repository on this machine. It will chart the code, build a Software Knowledge Graph and generate a world map you can explore — districts, buildings, routes, blueprints.</p>
+        <label>Repository path</label>
+        <input id="repo-path" type="text" placeholder="/path/to/your/repo" />
+        <label class="check"><input id="use-ai" type="checkbox" /> Refine names &amp; domains with Claude (needs ANTHROPIC_API_KEY on the server)</label>
+        <div class="row">
+          <button id="btn-analyze" class="primary">⛵ START VOYAGE</button>
+          <button id="btn-demo" class="ghost">Try the Sample demo world</button>
+          <button id="btn-cancel-connect" class="ghost hidden">Cancel</button>
+        </div>
+        <div id="connect-error" class="error hidden"></div>
+      </div>
+    </div>
+    <div id="loading" class="overlay hidden">
+      <div class="loading-box">
+        <div class="spinner"></div>
+        <div id="loading-lines"></div>
+      </div>
+    </div>
+    <div id="banner" class="banner hidden">YOUR SOFTWARE WORLD IS READY</div>
+    <div id="modal" class="overlay hidden">
+      <div class="modal-box">
+        <div class="modal-head"><span id="modal-title"></span><button id="modal-close" class="ghost">✕</button></div>
+        <div id="modal-body"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
